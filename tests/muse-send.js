@@ -27,8 +27,11 @@ eq(g({ elapsed: 21 }), 'slow', 'not enough time left');
 eq(g({ elapsed: 20 }), 'press', 'exactly enough time left');
 eq(g({ elapsed: NaN }), 'slow', 'unknown elapsed time');
 
-const snap = (o) => Object.assign({ items: [['public.utf8-plain-text']], missing: 0, before: 7, after: 7 }, o);
-eq(S.usableBoard(snap({ items: [] })), true, 'empty clipboard');
+const snap = (o) => Object.assign({ items: [['public.utf8-plain-text']], missing: 0, readable: true, before: 7, after: 7 }, o);
+eq(S.usableBoard(snap({ items: [] })), true, 'empty clipboard (0 items read)');
+eq(S.usableBoard(snap({ items: [], readable: false })), false, 'item list could not be read (nil), 0 items');
+eq(S.usableBoard(snap({ items: [], readable: undefined })), false, 'readability unknown');
+eq(S.usableBoard(snap({ readable: false })), false, 'unreadable list even with items');
 eq(S.usableBoard(snap({})), true, 'every type saved');
 eq(S.usableBoard(snap({ items: [['a', 'b'], ['c']] })), true, 'several items');
 eq(S.usableBoard(snap({ missing: 1 })), false, 'a type could not be read');

@@ -77,6 +77,22 @@ What it does there:
   - Keys you type during that second can still land in Muse. If hio notices input after its own, it clears the box and does not send.
 - **Results.** Muse shows replies formatted, so hio rebuilds the Markdown from the screen: headings, lists, tables, and code blocks come back with their lines, columns, and indentation, while bold and italics are lost and a link comes back as `text (address)`. Muse also shows some characters typographically (`---` as `—`, some straight quotes as curly ones), and hio reads them as shown.
 
+## Pickle (opt-in, uses your main chat)
+
+Pickle has no conversation that hio could have to itself, so with `--app pickle` hio **types into your main Pickle chat (기본 채팅) and reads that chat**. It is off until you turn it on:
+
+```bash
+echo 'HIO_PICKLE_MAIN_CHAT=yes' >> ~/.config/hio/config
+hio check --app pickle
+```
+
+Only the exact value `yes` turns it on. What it does there:
+
+- **Sending.** Pickle did not answer requests whose text was set through Accessibility for at least 30 minutes, so, as for Muse, each send brings Pickle to the front for about two seconds (1.7 to 1.9 s measured), clicks the input box, pastes the request, and presses the Send button next to the box (Return does not send in Pickle). Then it puts back the app that was in front, the pointer position, and the clipboard (every item and type). It starts only when Pickle is not the frontmost app, the main chat is the one shown, the input box is empty, and the keyboard and mouse have been idle for 2 seconds. Right before pressing, it checks again that Pickle is in front, the focus is in the box, the box holds exactly the request, and no key or mouse event came after the paste. Keys you type in that moment can still land in Pickle.
+- **Reading.** It reads the chat without clicking or scrolling. It looks only at its own request (a line `[hio request <id>-<n>]`) and the reply Pickle writes after it. Everything before the request, such as mail summaries, is dropped in code and never saved, printed, or logged. Other messages after it are skipped too.
+- **Results.** Pickle shows replies formatted; hio rebuilds Markdown from the fonts it draws with: headings, bold, italics, inline code, tables, and code blocks come back, and a link comes back as `text (address)`. List bullets and numbers and a code block's language label are lost.
+- **What Pickle does.** The request asks Pickle to answer only in the chat and not to send, reply to, forward, delete, or archive mail, or change calendar events, contacts, or tasks. hio cannot enforce that; Pickle decides.
+
 ## Supported
 
 macOS only.
@@ -97,7 +113,8 @@ Skill folders, docs, and what was tested: [docs/support.md](docs/support.md).
 ## Security
 
 - hio drives the app through macOS Accessibility, so the app that runs it can control other apps. Grant that only to apps you trust.
-- It types only into the app's dedicated window, presses only that window's own Send button, reads only the one tagged reply, and never sends a request twice on its own.
+- For Duet, it types only into the app's dedicated window, presses only that window's own Send button, reads only the one tagged reply, and never sends a request twice on its own.
+- Muse and Pickle are exceptions you turn on yourself (`HIO_MUSE_MAIN_CHAT=yes`, `HIO_PICKLE_MAIN_CHAT=yes`). Then hio types into that app's main chat: each send brings the app to the front for about two seconds and uses the clipboard, which is put back afterwards. It reads only its own request and the reply after it, and drops everything before the request.
 - An app like Duet can act in your name through its own connectors (for example, email). hio does not limit what the app does.
 
 Details and a Claude Code allow list: [SECURITY.md](SECURITY.md).
