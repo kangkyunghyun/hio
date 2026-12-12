@@ -6,6 +6,15 @@ When you change README.md, change README.ko.md in the same commit (see AGENTS.md
 
 ## Unreleased
 
+### Changed
+
+- Pickle: sends no longer bring Pickle to the front. The request is set into the input box through Accessibility and the Send button next to it is pressed; the keyboard, the pointer, and the clipboard are not used. Pickle does not bring a reply in while its window is covered and it is not the frontmost app, so while a reply is awaited, hio minimizes Pickle's window and restores it, which shows it on top of other windows without making Pickle frontmost: at the first read after the send, then at most every 2 minutes, at most 15 times per request. `outbox/<id>.read` records how many times (`refresh=`). A window the user minimized is never restored: `send` stops with `window-minimized`, and `wait` says why it is still waiting.
+- The core tells a reason the adapter gives for still waiting once, when the adapter has an explanation for it (so far only Pickle's minimized window).
+
+### Added
+
+- `HIO_PICKLE_SEND=paste` keeps the 0.3.0 way of sending to Pickle (Pickle in front for about two seconds, the clipboard, then everything put back). The value must be exactly `ax` (the default) or `paste`; any other value refuses, and `hio check` says so.
+
 ## 0.3.0 (2026-12-13)
 
 ### Added

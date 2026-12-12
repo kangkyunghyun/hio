@@ -2,18 +2,25 @@
 //   osascript -l JavaScript pickle.js status    <bundle id>
 //   osascript -l JavaScript pickle.js preflight <bundle id>
 //   osascript -l JavaScript pickle.js send      <bundle id> <message file> <press marker file> <seconds allowed>
-//   osascript -l JavaScript pickle.js read      <bundle id> <tag> <folder of reply.js>
+//                                               <folder of send-rules.js> <real|dry> <ax|paste> [state file]
+//   osascript -l JavaScript pickle.js read      <bundle id> <tag> <folder of reply.js> [state file]
 //   osascript -l JavaScript pickle.js trusted
 //
 // Pickle has no conversation hio could have to itself, so this works on the user's main chat ("기본 채팅"), and
 // adapter.sh refuses to run it unless the user turned that on.
-// - Sending: Pickle's agent does not act on text set through Accessibility, so send brings Pickle to the front for
-//   about two seconds, clicks the main chat's input box, pastes the message, and presses the Send button next to the
-//   box. It then puts back the app that was in front, the pointer position, and the clipboard. It starts only when
-//   Pickle is not frontmost, the main chat is shown, the box is empty, and the keyboard and mouse have been idle; it
-//   presses Send only after a last check (send-rules.js gateKeys). Nothing inside the message list is ever pressed.
+// - Sending (ax, the default): the message is set as the input box's value through Accessibility and the Send button
+//   next to the box is pressed. Pickle is not brought to the front, and the keyboard, the pointer, and the clipboard
+//   are not used. It starts only when Pickle is not frontmost, the main chat is shown, and the box is empty; it
+//   presses Send only after a last check (send-rules.js gateAx). Nothing inside the message list is ever pressed.
+// - Sending (paste, HIO_PICKLE_SEND=paste): brings Pickle to the front for about two seconds, clicks the input box,
+//   pastes the message, and presses Send; then puts back the front app, the pointer, and the clipboard (gateKeys).
 // - Reading looks at the rows of the message list. Only the user row carrying this attempt's request line and the
 //   rows after it are looked at (reply.js); no text of another row is ever printed.
+// - Showing the window (ax sends only): Pickle does not bring in replies while its window is covered and it is not the
+//   frontmost app (measured: the reply was there at once when the window was shown). So while a reply is still
+//   missing, read minimizes Pickle's window and restores it, which shows it on top of other windows without making
+//   Pickle the frontmost app, at most as often as send-rules.js refreshDue allows. A window the user minimized is
+//   never restored.
 //
 // Output: one result line (see docs/adapters.md), then key=value lines for the record.
 
@@ -93,6 +100,11 @@ function findWindow(app) {
   for (var i = 0; i < ws.length; i++) { var p = parts(ws[i]); if (p.inputs.length && p.table) return { win: ws[i], parts: p }; }
   return null;
 }
+// the one minimized window, when no window is shown (a minimized window shows nothing inside it to Accessibility)
+function minimizedWindow(app) {
+  var ws = arr(app.ax, 'AXWindows').filter(function (w) { return bool(w, 'AXMinimized'); });
+  return ws.length === 1 ? ws[0] : null;
+}
 // the one input box: the only settable text area outside the list, with a known label when there are several
 function inputBox(p) {
   if (p.inputs.length === 1) return p.inputs[0];
@@ -114,7 +126,7 @@ function check(id) {   // -> {err} or {app, win, p, box}
   var app = pickleApp(id);
   if (!app) return { err: 'error:app-not-running' };
   var w = findWindow(app);
-  if (!w) return { err: 'error:no-window' };
+  if (!w) return minimizedWindow(app) ? { err: 'error:window-minimized' } : { err: 'error:no-window' };
   var box = inputBox(w.parts);
   if (!box) return { err: w.parts.inputs.length ? 'error:input-not-unique' : 'error:input-not-found' };
   if (w.parts.mains.length !== 1) return { err: 'error:main-chat-not-found' };
@@ -139,7 +151,7 @@ function preflight(id) {
   if (!$.AXIsProcessTrusted()) { out.push('fail accessibility'); return out.join('\n'); }
   out.push('ok accessibility');
   var w = findWindow(app);
-  if (!w) { out.push('fail window'); return out.join('\n'); }
+  if (!w) { out.push(minimizedWindow(app) ? 'fail window minimized' : 'fail window'); return out.join('\n'); }
   out.push('ok window');
   if (w.parts.mains.length !== 1) { out.push('fail main-chat not-found'); return out.join('\n'); }
   if (!mainShown(w.parts)) { out.push('fail main-chat not-shown'); return out.join('\n'); }
@@ -209,10 +221,73 @@ function restoreBoard(pb, items) {
 }
 function bringFront(bundleId) { $.NSTask.launchedTaskWithLaunchPathArguments('/usr/bin/open', $(['-b', bundleId])); }
 
-// sendKeys: the message goes in through real input (a click into the box and a paste), because Pickle shows text set
-// through Accessibility as sent but its agent does not act on it (measured); then the Send button next to the box is
-// pressed (Return does not send in Pickle: it changes the text instead). Clipboard rules are shared with the Muse adapter
-// (adapters/muse/send-rules.js: usableBoard, pasteAllowed, restoreAction, finish).
+// sendAx: the message is set as the box's value and the Send button next to the box is pressed, all through
+// Accessibility, with Pickle where it is. Return is never used (in Pickle it does not send; it changes the text).
+// window= records whether the window was minimized when the send started.
+function sendAx(id, file, mark, limit, dir, dry) {
+  var started = now();
+  var rulesSrc = readFile(dir + '/send-rules.js');
+  if (rulesSrc === null) return 'error:reader-missing';
+  var S = eval(rulesSrc + '\n;PickleSendRules');
+  var msg = readFile(file);
+  if (msg === null || msg === '') return 'error:message-unreadable';
+  var c = check(id);
+  if (c.err) return c.err;
+  if (bool(c.app.ax, 'AXFrontmost')) return 'busy:frontmost';
+  if (str(c.box, 'AXValue') !== '') return 'error:input-not-empty';
+  var spare = Math.min(10, limit / 2), pressed = false;
+  var fields = ['window=' + (bool(c.win, 'AXMinimized') ? 'minimized' : 'shown')];
+  var setValue = function (v) { return $.AXUIElementSetAttributeValue(c.box, $('AXValue'), $(v)) === 0; };
+  var clear = function () {   // only while the box holds exactly the message
+    if (str(c.box, 'AXValue') !== msg) return false;
+    setValue('');
+    return waitFor(function () { return str(c.box, 'AXValue') === ''; }, 2);
+  };
+  var steps = function () {
+    if (!setValue(msg) || !waitFor(function () { return str(c.box, 'AXValue') === msg; }, 2)) {
+      return clear() || str(c.box, 'AXValue') === '' ? 'error:input-not-set' : 'error:input-not-set-not-cleared';
+    }
+    // Pickle shows the Send button only once it has taken the new text, which can take a moment while it is behind
+    var btn = null, mainBtn = null;
+    waitFor(function () {
+      var p = parts(c.win);
+      btn = sendButton(p, c.box); mainBtn = p.mains.length === 1 ? p.mains[0] : null;
+      return !!btn && bool(btn, 'AXEnabled');
+    }, 3);
+    if (!btn) return clear() ? 'error:send-button-not-found' : 'error:send-button-not-found-not-cleared';
+    var holder = attr(attr(c.box, 'AXParent'), 'AXParent');
+    // the press marker, then the last check, then the press, with nothing else in between
+    writeFile(mark, 'pressing');
+    var g = S.gateAx({
+      frontmost: bool(c.app.ax, 'AXFrontmost'), mainShown: !!mainBtn && bool(mainBtn, 'AXSelected'),
+      value: str(c.box, 'AXValue'), message: msg,
+      button: same(attr(btn, 'AXParent'), holder) && LABELS.send.indexOf(label(btn)) >= 0 && bool(btn, 'AXEnabled'),
+      elapsed: now() - started, limit: limit, spare: spare
+    });
+    if (g === 'press' && dry) { writeFile(mark, ''); return clear() ? 'error:dry-run' : 'error:dry-run-not-cleared'; }   // HIO_PICKLE_DRY_RUN
+    if (g !== 'press') {
+      writeFile(mark, '');
+      if (g === 'input-changed') return 'error:input-changed';   // someone typed: the box is left alone
+      if (g === 'frontmost') return clear() ? 'busy:frontmost' : 'error:frontmost-not-cleared';
+      if (g === 'slow') return clear() ? 'busy:slow' : 'error:slow-not-cleared';
+      if (g === 'main-chat-not-shown') return clear() ? 'error:main-chat-not-shown' : 'error:main-chat-not-shown-not-cleared';
+      return clear() ? 'error:send-button-not-found' : 'error:send-button-not-found-not-cleared';
+    }
+    var pr = $.AXUIElementPerformAction(btn, $('AXPress'));
+    pressed = true;
+    if (pr !== 0) return 'uncertain:press-failed';
+    if (waitFor(function () { return str(c.box, 'AXValue') === ''; }, 6)) { fields.push('by=input-cleared'); return 'sent'; }
+    return 'uncertain:input-not-cleared';
+  };
+  var result;
+  try { result = steps(); } catch (e) { result = pressed ? 'uncertain:script-error' : 'error:script-error'; }
+  return [result].concat(fields).join('\n');
+}
+
+// sendKeys: the message goes in through real input (a click into the box and a paste), with Pickle brought to the
+// front; then the Send button next to the box is pressed (Return does not send in Pickle: it changes the text
+// instead). Clipboard rules are shared with the Muse adapter (adapters/muse/send-rules.js: usableBoard, pasteAllowed,
+// restoreAction, finish).
 function sendKeys(id, file, mark, limit, dir, dry) {
   var started = now();
   var rulesSrc = readFile(dir + '/send-rules.js'), clipSrc = readFile(dir + '/../muse/send-rules.js');
@@ -382,12 +457,10 @@ function styled(top) {
   });
 }
 
-function read(id, tag, dir) {
-  var src = readFile(dir + '/reply.js');
-  if (src === null) return 'error:reader-missing';
-  var R = eval(src + '\n;PickleReply');
+function readOnce(id, tag, R) {
   var c = check(id);
   if (c.err === 'error:main-chat-not-shown') return 'waiting:main-chat-not-shown';
+  if (c.err === 'error:window-minimized') return 'waiting:window-minimized';   // hio does not restore it
   if (c.err) return c.err;
   var rows = arr(c.p.table, 'AXRows').map(row);
   var st = R.findStart(rows, tag);
@@ -406,14 +479,86 @@ function read(id, tag, dir) {
   return 'error:' + r.code + fieldText;
 }
 
+// ---- the state of one request between reads (ax sends only): when it was sent, how its window was, the refreshes ----
+
+function loadState(path) {
+  if (!path) return null;
+  var s = readFile(path);
+  if (s === null) return null;
+  try { var o = JSON.parse(s); return o && typeof o === 'object' ? o : null; } catch (e) { return null; }
+}
+function saveState(path, o) { if (path) writeFile(path, JSON.stringify(o)); }
+function dropState(path) { if (path) $.NSFileManager.defaultManager.removeItemAtPathError(path, null); }
+// the first line of an answer with one more tab-separated field
+function withField(res, field) { var i = res.indexOf('\n'); return i < 0 ? res + '\t' + field : res.slice(0, i) + '\t' + field + res.slice(i); }
+
+// minimize Pickle's window and restore it: it shows on top of other windows without Pickle becoming the frontmost
+// app. If Pickle does become frontmost, the app that was in front is put back. -> true when the window is restored.
+function showWindow(id, app, win) {
+  var minimized = function () { return bool(win, 'AXMinimized'); };
+  var prev = $.NSWorkspace.sharedWorkspace.frontmostApplication;
+  var prevId = prev && !prev.isNil() ? ObjC.unwrap(prev.bundleIdentifier) : '';
+  $.AXUIElementSetAttributeValue(win, $('AXMinimized'), $(true));
+  waitFor(minimized, 2);
+  var back = function () { $.AXUIElementSetAttributeValue(win, $('AXMinimized'), $(false)); return waitFor(function () { return !minimized(); }, 3); };
+  var ok = back() || back();
+  if (bool(app.ax, 'AXFrontmost') && prevId && prevId !== id) { try { bringFront(prevId); } catch (e) { } }
+  return ok;
+}
+
+// read: one read; while the reply of an ax send is still missing, show the window when send-rules.js refreshDue says
+// so, then read again. The first line carries refresh=<n> (how often the window was shown for this request).
+function read(id, tag, dir, statePath) {
+  var src = readFile(dir + '/reply.js'), rules = readFile(dir + '/send-rules.js');
+  if (src === null || rules === null) return 'error:reader-missing';
+  var R = eval(src + '\n;PickleReply'), S = eval(rules + '\n;PickleSendRules');
+  var res = readOnce(id, tag, R), st = loadState(statePath);
+  if (!st || st.way !== 'ax') return res;   // a paste send (Pickle was in front) or no record: read only
+  var code = res.split('\n')[0].split('\t')[0];
+  if (code === 'reply') { dropState(statePath); return withField(res, 'refresh=' + (st.count || 0)); }
+  if (st.busy && code === 'waiting:window-minimized') {
+    // an earlier read stopped while hio had the window minimized: restore it (only then; never a window the user minimized)
+    var app = pickleApp(id), mw = app ? minimizedWindow(app) : null;
+    if (mw && showWindow(id, app, mw)) { st.busy = 0; saveState(statePath, st); delay(1.5); res = readOnce(id, tag, R); code = res.split('\n')[0].split('\t')[0]; }
+  }
+  var c = check(id);
+  if (c.err) return withField(res, 'refresh=' + (st.count || 0));
+  st.busy = 0;
+  var t = now(), d = S.refreshDue({
+    code: code, minimized: bool(c.win, 'AXMinimized'), frontmost: bool(c.app.ax, 'AXFrontmost'),
+    sinceSend: t - (st.sent || t), sinceLast: st.last ? t - st.last : Infinity, count: st.count || 0
+  });
+  if (d === 'minimized') res = 'waiting:window-minimized';
+  if (d === 'refresh') {
+    st.busy = 1; saveState(statePath, st);
+    var ok = showWindow(id, c.app, c.win);
+    st.busy = ok ? 0 : 1; st.count = (st.count || 0) + 1; st.last = now(); saveState(statePath, st);
+    delay(1.5);
+    res = readOnce(id, tag, R);
+    if (!ok) res = withField(res, 'window=not-restored');
+  } else saveState(statePath, st);
+  if (res.split('\n')[0].split('\t')[0] === 'reply') dropState(statePath);
+  return withField(res, 'refresh=' + (st.count || 0));
+}
+
 function run(argv) {
   try {
     switch (argv[0]) {
       case 'trusted': return $.AXIsProcessTrusted() ? 'trusted' : 'not-trusted';
       case 'status': return status(argv[1]);
       case 'preflight': return preflight(argv[1]);
-      case 'send': return sendKeys(argv[1], argv[2], argv[3], parseFloat(argv[4]) || 30, argv[5], argv[6] === 'dry');
-      case 'read': return read(argv[1], argv[2], argv[3]);
+      case 'send': {
+        var way = argv[7] === 'paste' ? 'paste' : 'ax', limit = parseFloat(argv[4]) || 30;
+        var out = way === 'paste' ? sendKeys(argv[1], argv[2], argv[3], limit, argv[5], argv[6] === 'dry')
+          : sendAx(argv[1], argv[2], argv[3], limit, argv[5], argv[6] === 'dry');
+        // the record read uses between reads, kept only for a request that went out (or may have)
+        if (argv[8] && /^(sent|uncertain)/.test(out)) {
+          var w = /\nwindow=([a-z]+)/.exec(out);
+          saveState(argv[8], { way: way, sent: now(), window: w ? w[1] : 'shown', count: 0, last: 0, busy: 0 });
+        }
+        return out;
+      }
+      case 'read': return read(argv[1], argv[2], argv[3], argv[4]);
       default: return 'error:unknown-command';
     }
   } catch (e) {

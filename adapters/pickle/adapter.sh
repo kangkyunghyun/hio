@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # hio adapter for the Pickle Mac app (unofficial; not affiliated with Pickle). Interface: docs/adapters.md.
 # Pickle has no conversation hio could use on its own, so this adapter types into the user's main Pickle chat and
-# reads it. It does nothing until the user turns that on. Each send brings Pickle to the front for about two seconds,
-# pastes through the clipboard, and puts the front app, the pointer, and the clipboard back. Settings (environment only; the core exports config file
-# values):
+# reads it. It does nothing until the user turns that on. A send sets the input box through Accessibility and presses
+# Send, without bringing Pickle to the front; while the reply is awaited, read may minimize Pickle's window and restore
+# it so that Pickle brings the reply in. Settings (environment only; the core exports config file values):
 #   HIO_PICKLE_MAIN_CHAT  exactly yes: allow hio to use the main Pickle chat (required; any other value refuses)
+#   HIO_PICKLE_SEND       ax (default, also when empty) or paste: bring Pickle to the front, paste through the
+#                         clipboard, and put the front app, the pointer, and the clipboard back. Any other value refuses.
 #   HIO_PICKLE_APP_ID     Pickle bundle id                                   default com.pickle.desktop
 #   HIO_OSA_TIMEOUT       seconds one script may run before it is killed     default 30, at least 20
 #   HIO_OSASCRIPT         replaces osascript in tests
@@ -16,6 +18,18 @@ APP_ID=${HIO_PICKLE_APP_ID:-com.pickle.desktop}
 OSA=${HIO_OSASCRIPT:-osascript}
 # only the exact word yes turns it on; 1, true, YES, on, and anything else leave it off
 ON=""; [ "${HIO_PICKLE_MAIN_CHAT:-}" != yes ] || ON=1
+WAY=${HIO_PICKLE_SEND:-ax}; case $WAY in ax|paste) ;; *) WAY="" ;; esac   # "": a value that is refused
+
+# state <tag>: the file where read keeps what it needs between reads of one request (when it was sent, how often the
+# window was shown), in a folder only this user can use; empty when there is no such folder
+state() {
+  local d="${TMPDIR:-/tmp}"; d="${d%/}/hio-pickle-$(id -u)"
+  [[ ${1:-} =~ ^[A-Za-z0-9._-]+$ ]] || return 0
+  [ -e "$d" ] || mkdir -m 700 "$d" 2>/dev/null || return 0
+  [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || return 0
+  find "$d" -name '*.json' -type f -mtime +2 -delete 2>/dev/null || true   # left over by requests never read to the end
+  printf '%s/%s.json' "$d" "$1"
+}
 
 TIMEOUT=${HIO_OSA_TIMEOUT:-30}
 [[ $TIMEOUT =~ ^[1-9][0-9]*$ ]] || TIMEOUT=30
@@ -72,18 +86,21 @@ case $cmd in
     # so a marker left means Send may have been pressed: any failure is then uncertain.
     mark=$(mktemp); trap 'rm -f "$mark"' EXIT
     mode=real; [ -z "${HIO_PICKLE_DRY_RUN:-}" ] || mode=dry
-    r=$(js send "$APP_ID" "${1:?send <file>}" "$mark" "$TIMEOUT" "$here" "$mode")
+    [ -n "$WAY" ] || { echo "error:send-mode"; exit 0; }
+    # the request line "[hio request <tag>]" names the request, for read's record
+    tag=$(head -n 1 "${1:?send <file>}" 2>/dev/null | sed -n 's/^\[hio request \([A-Za-z0-9._-]*\)\]$/\1/p' || true)
+    r=$(js send "$APP_ID" "$1" "$mark" "$TIMEOUT" "$here" "$mode" "$WAY" "$(state "$tag")")
     c=$(code "${r%%$'\n'*}")
     if [ -s "$mark" ] && [ "$c" != sent ]; then case $c in uncertain*) ;; *) c="uncertain:${c#error:}" ;; esac; fi
     echo "$c"
     # for the record: what showed it went out, whether the clipboard and the front app came back, how long it took
-    f=$(printf '%s\n' "$r" | sed 1d | grep -E '^(by|clipboard|front|focus-ms)=[a-z0-9-]+$' || true)
+    f=$(printf '%s\n' "$r" | sed 1d | grep -E '^(by|clipboard|front|focus-ms|window)=[a-z0-9-]+$' || true)
     # other answers are one line (docs/adapters.md); their fields go to standard error, for someone checking by hand
     case $c in sent|uncertain*) [ -z "$f" ] || printf '%s\n' "$f" ;; *) [ -z "$f" ] || printf '%s\n' "$f" | sed 's/^/pickle: /' >&2 ;; esac ;;
   read)
     [ -n "$ON" ] || off
     tag=${1:?read <tag>}
-    r=$(js read "$APP_ID" "$tag" "$here")
+    r=$(js read "$APP_ID" "$tag" "$here" "$(state "$tag")")
     head=${r%%$'\n'*}
     case $head in
       reply|reply$'\t'*) printf '%s\n' "$r" ;;
@@ -104,6 +121,8 @@ case $cmd in
       exit 0
     fi
     echo "ok main-chat-allowed"
+    [ -n "$WAY" ] || { echo "fail send-mode HIO_PICKLE_SEND is '${HIO_PICKLE_SEND}'; it must be exactly ax (the default) or paste."; exit 0; }
+    echo "ok send-mode ($WAY)"
     r=$(js preflight "$APP_ID")
     case ${r%%$'\n'*} in
       ok\ *|fail\ *) ;;
@@ -115,7 +134,11 @@ case $cmd in
         installed) echo "fail installed Install the Pickle Mac app and sign in (bundle id $APP_ID; another id: set HIO_PICKLE_APP_ID)." ;;
         running) echo "fail running Open Pickle and sign in. hio never starts it for you." ;;
         accessibility) echo "fail accessibility Turn on Accessibility for the app that runs hio (Terminal, iTerm, or your agent app): System Settings > Privacy & Security > Accessibility. Restart that app afterwards." ;;
-        window) echo "fail window Pickle shows no chat window with an input box. Click Pickle in the Dock so its window is open (it may stay behind other windows)." ;;
+        window)
+          case $detail in
+            minimized) echo "fail window Pickle's window is minimized; hio does not restore it. Click Pickle in the Dock so its window is open (it may stay behind other windows)." ;;
+            *) echo "fail window Pickle shows no chat window with an input box. Click Pickle in the Dock so its window is open (it may stay behind other windows)." ;;
+          esac ;;
         main-chat)
           case $detail in
             not-shown) echo "fail main-chat Pickle shows another conversation. Click the main chat (기본 채팅) in Pickle's sidebar; hio never switches conversations itself." ;;
@@ -135,6 +158,7 @@ case $cmd in
         main-chat-not-found) echo "the main chat was not found in Pickle, so the reply could not be read. $sent Show the main chat (기본 채팅), then wait for the reply." ;;
         main-chat-off) echo "HIO_PICKLE_MAIN_CHAT is not yes, so the main Pickle chat was not read. $sent Set it again, then wait for the reply." ;;
         timeout) echo "reading Pickle did not finish within ${TIMEOUT}s. $sent Check that Pickle responds, then wait for the reply." ;;
+        window-minimized|waiting:window-minimized) echo "Pickle's window is minimized, and hio does not restore a window you minimized; Pickle may not bring the reply in until its window is shown. $sent Click Pickle in the Dock (or wait for the reply there), then wait again." ;;
         *) "$0" explain "$1" ;;
       esac
       exit 0
@@ -142,6 +166,10 @@ case $cmd in
     case ${1:-} in
       busy:slow|slow) echo "the keyboard or mouse was in use, or there was not enough time left to press Send, so nothing was sent (any text hio put in the box was cleared). Wait a moment without typing, then run again." ;;
       busy:*|frontmost) echo "Pickle was the frontmost app, so nothing was typed (you may be using it). Switch to another app and run again." ;;
+      send-mode) echo "HIO_PICKLE_SEND is '${HIO_PICKLE_SEND:-}', which is neither ax nor paste, so nothing was sent. Set it to ax (the default: Pickle stays where it is) or paste (Pickle comes to the front for about two seconds), or remove it." ;;
+      input-not-set) echo "Pickle's input box did not take the request, so nothing was sent (the box is empty). Look at Pickle, then run again." ;;
+      input-not-set-not-cleared) echo "Pickle's input box did not take the request exactly, so nothing was sent, but part of it may be in the box. Clear it in Pickle before running again." ;;
+      window-minimized) echo "Pickle's window is minimized, and hio does not restore a window you minimized, so nothing was sent. Click Pickle in the Dock so its window is open (it may stay behind other windows), then run again." ;;
       error:*) "$0" explain "${1#error:}" ;;
       main-chat-off) echo "the Pickle adapter is off: Pickle has no conversation of its own for hio, so it would use your main Pickle chat. Set HIO_PICKLE_MAIN_CHAT=yes (exactly yes; other values such as 1 or true leave it off) in ~/.config/hio/config to allow that. Nothing was sent or read." ;;
       accessibility) echo "Accessibility permission is missing. Enable the app that runs this command (Terminal, iTerm, your agent app) in System Settings > Privacy & Security > Accessibility, then run again." ;;
@@ -154,7 +182,7 @@ case $cmd in
       input-not-empty) echo "Pickle's input box already has text, which may be a draft, so nothing was typed. Send or clear it in Pickle, then run again." ;;
       send-button-not-found-not-cleared) echo "nothing was sent, but the message may still be in Pickle's input box. Clear it in Pickle before running again." ;;
       send-button-not-found) echo "the Send button next to Pickle's input box was not found, so nothing was sent (the box was cleared). A Pickle update may have changed its window." ;;
-      input-changed) echo "Pickle's input box changed before Send was pressed, so nothing was sent. Someone may be typing in Pickle; look at it, then run again." ;;
+      input-changed) echo "Pickle's input box changed before Send was pressed, so nothing was sent and the box was left as it is. Someone may be typing in Pickle; look at it, then run again." ;;
       activate-failed) echo "Pickle could not be brought to the front, so nothing was typed. Run again." ;;
       focus-not-input) echo "after clicking Pickle's input box, the focus was not in it, so nothing was typed. Look at Pickle (a dialog may be open), then run again." ;;
       paste-failed) echo "pasting into Pickle's input box did not work, so nothing was sent (the box was cleared). Run again." ;;
@@ -163,8 +191,8 @@ case $cmd in
       clipboard-changed) echo "the clipboard changed while hio was using it (something was copied), so nothing was pasted or sent, and the newer clipboard was kept. Run again." ;;
       clipboard-write-failed) echo "hio could not put the request on the clipboard, so nothing was pasted or sent; the clipboard was put back. Run again." ;;
       clipboard-not-restored) echo "nothing was sent, but the clipboard could not be put back as it was; it may now hold the hio request. Copy what you need again." ;;
-      dry-run) echo "HIO_PICKLE_DRY_RUN is set, so the message was pasted and cleared again without pressing Send; nothing was sent." ;;
-      dry-run-not-cleared) echo "HIO_PICKLE_DRY_RUN is set; nothing was sent, but the pasted text may still be in Pickle's input box. Clear it in Pickle." ;;
+      dry-run) echo "HIO_PICKLE_DRY_RUN is set, so the message was put in the box and cleared again without pressing Send; nothing was sent." ;;
+      dry-run-not-cleared) echo "HIO_PICKLE_DRY_RUN is set; nothing was sent, but the message may still be in Pickle's input box. Clear it in Pickle." ;;
       message-unreadable) echo "the message file could not be read, so nothing was sent." ;;
       script-error) echo "the Pickle script stopped with an error before sending, so nothing was sent. Look at Pickle and run again." ;;
       timeout) echo "a Pickle script did not finish within ${TIMEOUT}s and was stopped; nothing was pressed. Check that Pickle responds (HIO_OSA_TIMEOUT sets the limit), then run again." ;;

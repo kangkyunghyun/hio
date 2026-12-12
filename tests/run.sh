@@ -124,6 +124,11 @@ fake "read) echo partial ;;"
 run ask a5 2 1 <<<"x"; [ "$code" = 3 ] && grep -q 'last read partial' <<<"$out" || fail "timeout: $code $out"; ok
 fake "read) echo waiting:start-not-visible ;;"
 run ask a6 2 1 <<<"x"; [ "$code" = 3 ] && grep -q 'last read waiting:start-not-visible' <<<"$out" || fail "waiting reason: $out"; ok
+# a waiting reason the adapter explains is told once while waiting; one it does not explain is not
+[ "$(grep -c '^hio: still waiting: next step for start-not-visible (read)$' <<<"$out")" = 1 ] || fail "waiting reason told once: $out"; ok
+fake "explain) echo '' ;;
+read) echo waiting:start-not-visible ;;"
+run ask a6b 2 1 <<<"x"; [ "$code" = 3 ] && ! grep -q 'still waiting' <<<"$out" || fail "an unexplained waiting reason is not told: $out"; ok
 # the old "done" read answer is not accepted
 fake "read) printf 'done\nsomething\n' ;;"
 run ask a8 3 1 <<<"x"; [ "$code" = 7 ] && [ ! -e "$W/outbox/a8.md" ] || fail "old read format accepted"; ok
