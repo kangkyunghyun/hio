@@ -562,7 +562,7 @@ save_files() {
 }
 
 wait_id() { # wait <id> [limit] [interval]: 0 done, 1 failed, 3 timeout, 4 done marker without result, 7 reply unreadable
-  local id=$1 limit=${2:-1800} every=${3:-15} start left app
+  local id=$1 limit=${2:-1800} every=${3:-15} start left app told="" m
   valid_id "$id"; start=$(date +%s)
   app=$(sent_field "$id" app); [ -z "$app" ] || use_app "$app"   # read from the app it was sent to
   [ "$(state "$id")" != sent ] || preflight   # only reading from the app needs it set up
@@ -579,6 +579,15 @@ wait_id() { # wait <id> [limit] [interval]: 0 done, 1 failed, 3 timeout, 4 done 
       new) die "$id has not been sent. Run: $NAME post $id" ;;
       sending) ;;
       sent) if read_reply "$id"; then continue; fi ;;
+    esac
+    # a reason the adapter gives for still waiting is told once, if it has an explanation for it (Pickle: its window is
+    # minimized, which hio does not undo)
+    case $last_read in
+      waiting:*)
+        case " $told " in *" $last_read "*) ;; *)
+          told="$told $last_read"
+          m=$(adapter explain "${last_read#waiting:}" read | head -n 1); [ -z "$m" ] || note "still waiting: $m" ;;
+        esac ;;
     esac
     left=$(( limit - ($(date +%s) - start) ))
     if [ "$left" -le 0 ]; then

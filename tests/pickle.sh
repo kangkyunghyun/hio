@@ -7,7 +7,8 @@ a="$repo/adapters/pickle/adapter.sh"
 h="$repo/bin/hio"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 export HIO_OSASCRIPT="$tmp/osa" HIO_OSA_TIMEOUT=3
-unset HIO_PICKLE_MAIN_CHAT HAND_IT_OFF_PICKLE_MAIN_CHAT
+unset HIO_PICKLE_MAIN_CHAT HAND_IT_OFF_PICKLE_MAIN_CHAT HIO_PICKLE_SEND HAND_IT_OFF_PICKLE_SEND
+export TMPDIR="$tmp/td"; mkdir -m 700 "$TMPDIR"   # where read keeps its record between reads
 pass=0
 ok() { pass=$((pass + 1)); }
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -47,7 +48,8 @@ for m in "status|ready|ready" "status|error:main-chat-not-shown|error:main-chat-
          "send|error:input-not-empty|error:input-not-empty" "send|error:send-button-not-found|error:send-button-not-found" \
          "send|uncertain:input-not-cleared|uncertain:input-not-cleared" "send|osascript is not allowed assistive access. (-25211)|error:accessibility" \
          "send|something odd|error:unexpected" "read|waiting|waiting" "read|waiting:main-chat-not-shown|waiting:main-chat-not-shown" "read|partial|partial" "read|error:reply-split|error:reply-split" \
-         "read|error:duplicate-tag	messages=2|error:duplicate-tag	messages=2"; do
+         "read|error:duplicate-tag	messages=2|error:duplicate-tag	messages=2" "read|waiting	refresh=2|waiting	refresh=2" \
+         "read|waiting:window-minimized	refresh=0|waiting:window-minimized	refresh=0" "send|error:input-not-set|error:input-not-set"; do
   IFS='|' read -r cmd raw want <<<"$m"
   osa "$cmd) printf '%s\n' \"$raw\" ;; trusted) echo trusted ;;"
   got=$("$a" "$cmd" x | head -n 1)
@@ -58,20 +60,51 @@ for c in busy:slow busy:frontmost error:main-chat-off error:accessibility error:
          error:main-chat-not-found error:main-chat-not-shown error:input-not-found error:input-not-unique error:input-not-empty \
          error:send-button-not-found error:send-button-not-found-not-cleared error:dry-run error:dry-run-not-cleared error:activate-failed error:focus-not-input error:paste-failed error:paste-failed-not-cleared error:user-active-not-cleared error:clipboard-unsaveable error:clipboard-changed error:clipboard-write-failed error:clipboard-not-restored \
          error:input-changed error:frontmost-not-cleared error:slow-not-cleared error:main-chat-not-shown-not-cleared error:message-unreadable error:script-error error:timeout error:duplicate-tag error:reply-split \
-         error:end-not-last error:reader-missing error:unexpected; do
+         error:end-not-last error:reader-missing error:unexpected error:send-mode error:input-not-set error:input-not-set-not-cleared \
+         error:window-minimized; do
   [ -n "$("$a" explain "$c")" ] || fail "no explanation for $c"; ok
   [ -n "$("$a" explain "$c" read)" ] || fail "no read explanation for $c"; ok
 done
 "$a" explain error:no-window read | grep -q 'do not send it again' || fail "a read error must say not to send again"; ok
 
-# arguments: bundle id, message file, a press marker file, the time limit
+# arguments: bundle id, message file, a press marker file, the time limit, the way (ax by default), the record file
 : > "$tmp/calls"; osa 'send) echo sent ;;'; "$a" send /tmp/msg >/dev/null
-grep -qE '^send com.pickle.desktop /tmp/msg /.+ 3 /.+/adapters/pickle real$' "$tmp/calls" || fail "send arguments: $(cat "$tmp/calls")"; ok
+grep -qE '^send com.pickle.desktop /tmp/msg /.+ 3 /.+/adapters/pickle real ax $' "$tmp/calls" || fail "send arguments: $(cat "$tmp/calls")"; ok
 : > "$tmp/calls"; HIO_PICKLE_DRY_RUN=1 "$a" send /tmp/msg >/dev/null
-grep -qE ' 3 /.+/adapters/pickle dry$' "$tmp/calls" || fail "dry-run arguments: $(cat "$tmp/calls")"; ok
+grep -qE ' 3 /.+/adapters/pickle dry ax $' "$tmp/calls" || fail "dry-run arguments: $(cat "$tmp/calls")"; ok
+for v in ax ''; do
+  : > "$tmp/calls"; HIO_PICKLE_SEND="$v" "$a" send /tmp/msg >/dev/null
+  grep -qE ' real ax $' "$tmp/calls" || fail "HIO_PICKLE_SEND='$v' should send through accessibility: $(cat "$tmp/calls")"; ok
+done
+: > "$tmp/calls"; HIO_PICKLE_SEND="paste" "$a" send /tmp/msg >/dev/null
+grep -qE ' real paste $' "$tmp/calls" || fail "HIO_PICKLE_SEND=paste: $(cat "$tmp/calls")"; ok
+# only exactly ax or paste: anything else refuses before Pickle is touched, and preflight says so
+: > "$tmp/calls"
+for v in PASTE Paste AX 1 true ' ax' 'paste ' keys; do
+  [ "$(HIO_PICKLE_SEND="$v" "$a" send /tmp/msg)" = error:send-mode ] || fail "HIO_PICKLE_SEND='$v' must refuse"; ok
+  grep -q '^fail send-mode ' <<<"$(HIO_PICKLE_SEND="$v" "$a" preflight)" || fail "preflight with HIO_PICKLE_SEND='$v'"; ok
+done
+[ ! -s "$tmp/calls" ] || fail "Pickle was touched with a refused HIO_PICKLE_SEND: $(cat "$tmp/calls")"; ok
+"$a" explain error:send-mode | grep -q 'neither ax nor paste' || fail "explain send-mode"; ok
+osa 'preflight) printf "ok installed\n" ;;'
+grep -qx 'ok send-mode (ax)' <<<"$("$a" preflight)" || fail "preflight names the send way: $("$a" preflight)"; ok
+grep -qx 'ok send-mode (paste)' <<<"$(HIO_PICKLE_SEND="paste" "$a" preflight)" || fail "preflight with paste"; ok
+# the record file is named after the request line's tag, in a folder of this user's only; read gets the same file
+printf '[hio request t-7]\nbody\n' > "$tmp/msg7"
+: > "$tmp/calls"; osa 'send) echo sent ;; read) echo waiting ;;'; "$a" send "$tmp/msg7" >/dev/null; "$a" read t-7 >/dev/null
+st="$TMPDIR/hio-pickle-$(id -u)/t-7.json"
+grep -qxF "send com.pickle.desktop $tmp/msg7 $(sed -n 's/^send [^ ]* [^ ]* \([^ ]*\) .*/\1/p' "$tmp/calls") 3 $repo/adapters/pickle real ax $st" "$tmp/calls" || fail "send record file: $(cat "$tmp/calls")"; ok
+grep -qxF "read com.pickle.desktop t-7 $repo/adapters/pickle $st" "$tmp/calls" || fail "read record file: $(cat "$tmp/calls")"; ok
+[ -n "$(find "$TMPDIR/hio-pickle-$(id -u)" -maxdepth 0 -type d -perm 700)" ] || fail "the record folder is this user's only"; ok
+# a tag that is not a plain name, or a folder that is a link, gives no record file
+: > "$tmp/calls"; "$a" read '../x' >/dev/null
+grep -qE '^read com.pickle.desktop \.\./x /.+/adapters/pickle $' "$tmp/calls" || fail "odd tag: $(cat "$tmp/calls")"; ok
+mkdir -m 700 "$tmp/td2" "$tmp/elsewhere"; ln -s "$tmp/elsewhere" "$tmp/td2/hio-pickle-$(id -u)"
+: > "$tmp/calls"; TMPDIR="$tmp/td2" "$a" read t-7 >/dev/null
+grep -qE '^read com.pickle.desktop t-7 /.+/adapters/pickle $' "$tmp/calls" || fail "linked record folder: $(cat "$tmp/calls")"; ok
 # after sent, only the by= line is passed on
-osa "send) printf 'sent\nby=input-cleared\nnoise line\n' ;;"
-[ "$("$a" send x)" = "$(printf 'sent\nby=input-cleared')" ] || fail "send record lines: $("$a" send x)"; ok
+osa "send) printf 'sent\nwindow=shown\nby=input-cleared\nnoise line\n' ;;"
+[ "$("$a" send x)" = "$(printf 'sent\nwindow=shown\nby=input-cleared')" ] || fail "send record lines: $("$a" send x)"; ok
 # after the press marker is written, every failure is uncertain; before it, errors stay errors
 osa "send) printf pressing > \"\$3\"; echo error:script-error ;;"
 [ "$("$a" send x | head -n 1)" = uncertain:script-error ] || fail "error after press should be uncertain"; ok
@@ -104,6 +137,16 @@ grep -qF '| 1 | 2 |' <<<"$out" || fail "ask prints the result: $out"; ok
 head -n 1 "$tmp/sent-message" | grep -qx '\[hio request q1-1\]' || fail "the message starts with the request line"; ok
 grep -qx 'by=input-cleared' "$work/outbox/q1.sent" || fail "record: $(cat "$work/outbox/q1.sent")"; ok
 grep -qx 'skipped=1' "$work/outbox/q1.read" || fail "read record: $(cat "$work/outbox/q1.read")"; ok
+# a reason for still waiting that has an explanation (the window is minimized) is told once, and the read fields of
+# the reply (refresh=) are kept
+n="$tmp/reads"; : > "$n"
+osa "preflight) printf 'ok installed\nok running\nok accessibility\nok window\nok main-chat\nok input\nok messages\n' ;;
+status) printf 'ready\nfrontmost=no\ninput=empty\n' ;;
+send) printf 'sent\nwindow=shown\nby=input-cleared\n' ;;
+read) echo x >> \"$n\"; if [ \$(wc -l < \"$n\") -lt 4 ]; then printf 'waiting:window-minimized\trefresh=0\n'; else printf 'reply\tskipped=0\trefresh=1\n[result:%s]\nok\n\n[end:%s]\n' \"\$2\" \"\$2\"; fi ;;"
+printf 'One line.\n' | HIO_WORKDIR="$work" HIO_CONFIG=/dev/null "$h" ask q4 30 1 --app pickle >/dev/null 2>"$tmp/err" || fail "ask q4: $(cat "$tmp/err")"
+[ "$(grep -c "still waiting: Pickle's window is minimized" "$tmp/err")" = 1 ] || fail "the minimized window is told once: $(cat "$tmp/err")"; ok
+grep -qx 'refresh=1' "$work/outbox/q4.read" && grep -qx 'window=shown' "$work/outbox/q4.sent" || fail "q4 records: $(cat "$work/outbox/q4.read" "$work/outbox/q4.sent")"; ok
 # post only (hand it over without waiting): sent, and nothing read
 : > "$tmp/calls"
 printf 'Fire and forget.\n' | HIO_WORKDIR="$work" HIO_CONFIG=/dev/null "$h" new q2 --app pickle >/dev/null 2>&1
