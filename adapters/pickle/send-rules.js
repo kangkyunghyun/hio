@@ -63,7 +63,28 @@ var PickleSendRules = (function () {
     return 'refresh';
   }
 
-  return { gateKeys: gateKeys, gateAx: gateAx, refreshDue: refreshDue, REFRESH: REFRESH };
+  // Showing the window must never undo a minimize the user made. hio cannot tell the two apart from the window, so:
+  // hideStep(minimizedNow): read AXMinimized again right before hiding, and hide only if it is false.
+  //   -> 'hide', or 'leave' (minimized by now, or unknown: the user's; not touched, and not restored later)
+  function hideStep(minimizedNow) { return minimizedNow === false ? 'hide' : 'leave'; }
+  // hiddenStep(minimizedAfter): after hio set it, the window counts as hidden by hio only once it reads back minimized;
+  // only then is the mark (with its time) saved, and it is cleared right after the window is restored.
+  //   -> 'mark', or 'not-hidden' (no mark: a window that is minimized later is treated as the user's)
+  function hiddenStep(minimizedAfter) { return minimizedAfter === true ? 'mark' : 'not-hidden'; }
+  // recoverDue(s): a mark left by a read that stopped while hio had the window minimized.
+  //   s.minimized  the window is minimized now; s.markAt when the mark was saved (seconds); s.now
+  // -> 'restore' (minimized, and the mark is recent: hio's own minimize), 'drop' (the window is shown: just clear
+  //    the mark), or 'stale' (a mark too old, from the future, or missing: whoever minimized it, it is not restored;
+  //    the mark is cleared and the read waits with window-minimized)
+  var RECOVER = { within: 45 };   // seconds: a stopped read is retried at the next poll (15 s by default) plus its own time
+  function recoverDue(s) {
+    if (s.minimized !== true) return 'drop';
+    if (!(typeof s.markAt === 'number' && s.markAt > 0) || !(s.now >= s.markAt) || !(s.now - s.markAt <= RECOVER.within)) return 'stale';
+    return 'restore';
+  }
+
+  return { gateKeys: gateKeys, gateAx: gateAx, refreshDue: refreshDue, REFRESH: REFRESH,
+    hideStep: hideStep, hiddenStep: hiddenStep, recoverDue: recoverDue, RECOVER: RECOVER };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = PickleSendRules;

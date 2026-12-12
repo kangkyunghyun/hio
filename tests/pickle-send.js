@@ -51,4 +51,22 @@ eq(rd({ frontmost: true }), 'frontmost', 'refresh: Pickle in front needs none');
 eq(rd({ frontmost: true, minimized: true }), 'frontmost', 'refresh: front wins over minimized');
 ['partial', 'reply', 'waiting:main-chat-not-shown', 'error:no-window'].forEach((c) => eq(rd({ code: c }), 'not-waiting', 'refresh: not for ' + c));
 eq(R.first >= 0 && R.gap > 0 && R.max >= 1, true, 'refresh: sane limits');
+// never undo the user's minimize: read again right before hiding; mark only once hio's minimize took; restore a
+// leftover only from a recent mark
+eq(S.hideStep(false), 'hide', 'hide: shown right before');
+eq(S.hideStep(true), 'leave', 'hide: the user minimized it between the decision and the hide');
+eq(S.hideStep(undefined), 'leave', 'hide: unknown state is left alone');
+eq(S.hiddenStep(true), 'mark', 'mark: hio\'s minimize took');
+eq(S.hiddenStep(false), 'not-hidden', 'mark: it did not minimize, so no mark');
+const W = S.RECOVER.within, t0 = 1000;
+eq(S.recoverDue({ minimized: true, markAt: t0, now: t0 + 5 }), 'restore', 'recover: recent mark, still minimized');
+eq(S.recoverDue({ minimized: true, markAt: t0, now: t0 + W }), 'restore', 'recover: at the limit');
+eq(S.recoverDue({ minimized: true, markAt: t0, now: t0 + W + 1 }), 'stale', 'recover: old mark (hio stopped, then the user may have minimized it)');
+eq(S.recoverDue({ minimized: true, markAt: t0, now: t0 - 1 }), 'stale', 'recover: mark from the future');
+eq(S.recoverDue({ minimized: true, markAt: 0, now: t0 }), 'stale', 'recover: no time in the mark');
+eq(S.recoverDue({ minimized: true, markAt: undefined, now: t0 }), 'stale', 'recover: an older record without a time');
+eq(S.recoverDue({ minimized: true, markAt: NaN, now: t0 }), 'stale', 'recover: unreadable time');
+eq(S.recoverDue({ minimized: false, markAt: t0, now: t0 + 5 }), 'drop', 'recover: the window is shown again');
+eq(S.recoverDue({ minimized: undefined, markAt: t0, now: t0 + 5 }), 'drop', 'recover: unknown state is never restored');
+eq(W > 15 && W <= 60, true, 'recover: a limit of some tens of seconds');
 console.log('pickle send rules: ' + pass + ' checks passed');

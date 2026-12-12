@@ -492,18 +492,30 @@ function dropState(path) { if (path) $.NSFileManager.defaultManager.removeItemAt
 // the first line of an answer with one more tab-separated field
 function withField(res, field) { var i = res.indexOf('\n'); return i < 0 ? res + '\t' + field : res.slice(0, i) + '\t' + field + res.slice(i); }
 
+// restore a minimized window -> true when it reads back shown (tried twice)
+function unhide(win) {
+  var back = function () {
+    $.AXUIElementSetAttributeValue(win, $('AXMinimized'), $(false));
+    return waitFor(function () { return !bool(win, 'AXMinimized'); }, 3);
+  };
+  return back() || back();
+}
 // minimize Pickle's window and restore it: it shows on top of other windows without Pickle becoming the frontmost
-// app. If Pickle does become frontmost, the app that was in front is put back. -> true when the window is restored.
-function showWindow(id, app, win) {
-  var minimized = function () { return bool(win, 'AXMinimized'); };
+// app. If Pickle does become frontmost, the app that was in front is put back. A window that is minimized right before
+// hio would hide it is the user's and is left alone (S.hideStep). mark() is called only once the window reads back
+// minimized after hio set it (S.hiddenStep), and unmark() right after it is restored.
+// -> 'shown', 'leave' (minimized by someone else: not touched), 'not-hidden' (it did not minimize), 'not-restored'
+function showWindow(id, app, win, S, mark, unmark) {
   var prev = $.NSWorkspace.sharedWorkspace.frontmostApplication;
   var prevId = prev && !prev.isNil() ? ObjC.unwrap(prev.bundleIdentifier) : '';
+  if (S.hideStep(bool(win, 'AXMinimized')) !== 'hide') return 'leave';
   $.AXUIElementSetAttributeValue(win, $('AXMinimized'), $(true));
-  waitFor(minimized, 2);
-  var back = function () { $.AXUIElementSetAttributeValue(win, $('AXMinimized'), $(false)); return waitFor(function () { return !minimized(); }, 3); };
-  var ok = back() || back();
+  if (S.hiddenStep(waitFor(function () { return bool(win, 'AXMinimized'); }, 2)) !== 'mark') return 'not-hidden';
+  mark();
+  var ok = unhide(win);
+  if (ok) unmark();
   if (bool(app.ax, 'AXFrontmost') && prevId && prevId !== id) { try { bringFront(prevId); } catch (e) { } }
-  return ok;
+  return ok ? 'shown' : 'not-restored';
 }
 
 // read: one read; while the reply of an ax send is still missing, show the window when send-rules.js refreshDue says
@@ -514,30 +526,36 @@ function read(id, tag, dir, statePath) {
   var R = eval(src + '\n;PickleReply'), S = eval(rules + '\n;PickleSendRules');
   var res = readOnce(id, tag, R), st = loadState(statePath);
   if (!st || st.way !== 'ax') return res;   // a paste send (Pickle was in front) or no record: read only
-  var code = res.split('\n')[0].split('\t')[0];
+  var codeOf = function (r) { return r.split('\n')[0].split('\t')[0]; }, code = codeOf(res);
   if (code === 'reply') { dropState(statePath); return withField(res, 'refresh=' + (st.count || 0)); }
-  if (st.busy && code === 'waiting:window-minimized') {
-    // an earlier read stopped while hio had the window minimized: restore it (only then; never a window the user minimized)
-    var app = pickleApp(id), mw = app ? minimizedWindow(app) : null;
-    if (mw && showWindow(id, app, mw)) { st.busy = 0; saveState(statePath, st); delay(1.5); res = readOnce(id, tag, R); code = res.split('\n')[0].split('\t')[0]; }
+  if (st.hiddenAt || st.busy) {
+    // a mark left by a read that stopped while hio had the window minimized: restore it only if the mark is recent
+    // (S.recoverDue); otherwise it may be the user's minimize, so the mark is cleared and the read keeps waiting
+    var app = pickleApp(id), mw = app && code === 'waiting:window-minimized' ? minimizedWindow(app) : null;
+    var rv = S.recoverDue({ minimized: !!mw, markAt: st.hiddenAt, now: now() });
+    if (rv === 'restore' && unhide(mw)) { st.hiddenAt = 0; st.busy = 0; saveState(statePath, st); delay(1.5); res = readOnce(id, tag, R); code = codeOf(res); }
+    else if (rv !== 'restore') { st.hiddenAt = 0; st.busy = 0; saveState(statePath, st); }
   }
   var c = check(id);
   if (c.err) return withField(res, 'refresh=' + (st.count || 0));
-  st.busy = 0;
   var t = now(), d = S.refreshDue({
     code: code, minimized: bool(c.win, 'AXMinimized'), frontmost: bool(c.app.ax, 'AXFrontmost'),
     sinceSend: t - (st.sent || t), sinceLast: st.last ? t - st.last : Infinity, count: st.count || 0
   });
   if (d === 'minimized') res = 'waiting:window-minimized';
   if (d === 'refresh') {
-    st.busy = 1; saveState(statePath, st);
-    var ok = showWindow(id, c.app, c.win);
-    st.busy = ok ? 0 : 1; st.count = (st.count || 0) + 1; st.last = now(); saveState(statePath, st);
-    delay(1.5);
-    res = readOnce(id, tag, R);
-    if (!ok) res = withField(res, 'window=not-restored');
-  } else saveState(statePath, st);
-  if (res.split('\n')[0].split('\t')[0] === 'reply') dropState(statePath);
+    var r = showWindow(id, c.app, c.win, S,
+      function () { st.hiddenAt = now(); saveState(statePath, st); },
+      function () { st.hiddenAt = 0; saveState(statePath, st); });
+    if (r === 'leave') res = 'waiting:window-minimized';
+    else {
+      st.count = (st.count || 0) + 1; st.last = now(); saveState(statePath, st);
+      delay(1.5);
+      res = readOnce(id, tag, R);
+      if (r === 'not-restored') res = withField(res, 'window=not-restored');
+    }
+  }
+  if (codeOf(res) === 'reply') dropState(statePath);
   return withField(res, 'refresh=' + (st.count || 0));
 }
 
@@ -554,7 +572,7 @@ function run(argv) {
         // the record read uses between reads, kept only for a request that went out (or may have)
         if (argv[8] && /^(sent|uncertain)/.test(out)) {
           var w = /\nwindow=([a-z]+)/.exec(out);
-          saveState(argv[8], { way: way, sent: now(), window: w ? w[1] : 'shown', count: 0, last: 0, busy: 0 });
+          saveState(argv[8], { way: way, sent: now(), window: w ? w[1] : 'shown', count: 0, last: 0, hiddenAt: 0 });
         }
         return out;
       }
