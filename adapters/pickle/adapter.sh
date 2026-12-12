@@ -8,6 +8,8 @@
 #   HIO_PICKLE_APP_ID     Pickle bundle id                                   default com.pickle.desktop
 #   HIO_OSA_TIMEOUT       seconds one script may run before it is killed     default 30, at least 20
 #   HIO_OSASCRIPT         replaces osascript in tests
+#   HIO_PICKLE_DRY_RUN    for checking a Mac: send does everything except pressing Send, clears the box, and answers
+#                         error:dry-run (nothing is sent)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 APP_ID=${HIO_PICKLE_APP_ID:-com.pickle.desktop}
@@ -69,7 +71,8 @@ case $cmd in
     # pickle.js writes "pressing" to the marker right before its last check; it empties it again if that check fails,
     # so a marker left means Send may have been pressed: any failure is then uncertain.
     mark=$(mktemp); trap 'rm -f "$mark"' EXIT
-    r=$(js send "$APP_ID" "${1:?send <file>}" "$mark" "$TIMEOUT" "$here")
+    mode=real; [ -z "${HIO_PICKLE_DRY_RUN:-}" ] || mode=dry
+    r=$(js send "$APP_ID" "${1:?send <file>}" "$mark" "$TIMEOUT" "$here" "$mode")
     c=$(code "${r%%$'\n'*}")
     if [ -s "$mark" ] && [ "$c" != sent ]; then case $c in uncertain*) ;; *) c="uncertain:${c#error:}" ;; esac; fi
     echo "$c"
@@ -160,6 +163,8 @@ case $cmd in
       clipboard-changed) echo "the clipboard changed while hio was using it (something was copied), so nothing was pasted or sent, and the newer clipboard was kept. Run again." ;;
       clipboard-write-failed) echo "hio could not put the request on the clipboard, so nothing was pasted or sent; the clipboard was put back. Run again." ;;
       clipboard-not-restored) echo "nothing was sent, but the clipboard could not be put back as it was; it may now hold the hio request. Copy what you need again." ;;
+      dry-run) echo "HIO_PICKLE_DRY_RUN is set, so the message was pasted and cleared again without pressing Send; nothing was sent." ;;
+      dry-run-not-cleared) echo "HIO_PICKLE_DRY_RUN is set; nothing was sent, but the pasted text may still be in Pickle's input box. Clear it in Pickle." ;;
       message-unreadable) echo "the message file could not be read, so nothing was sent." ;;
       script-error) echo "the Pickle script stopped with an error before sending, so nothing was sent. Look at Pickle and run again." ;;
       timeout) echo "a Pickle script did not finish within ${TIMEOUT}s and was stopped; nothing was pressed. Check that Pickle responds (HIO_OSA_TIMEOUT sets the limit), then run again." ;;

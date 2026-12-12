@@ -9,16 +9,18 @@ var PickleSendRules = (function () {
   //   s.focusInBox  the focused element is the main chat's input box
   //   s.mainShown   the main chat is the conversation shown
   //   s.value       the box's text now; s.message the text hio pasted
+  //   s.button      the Send button found before is still the enabled Send button of the same composer
   //   s.idle        seconds since the last keyboard or mouse event (hio's own count too); s.sincePaste seconds since
   //                 hio's paste
   //   s.elapsed     seconds since send started; s.limit the caller's time limit; s.spare the time kept after pressing
-  // -> 'press', or why not: 'user-active', 'input-changed', 'main-chat-not-shown', 'slow'
+  // -> 'press', or why not: 'user-active', 'input-changed', 'main-chat-not-shown', 'send-button-not-found', 'slow'
   function gateKeys(s) {
     if (typeof s.idle !== 'number' || typeof s.sincePaste !== 'number' || !isFinite(s.idle) || !isFinite(s.sincePaste)) return 'user-active';
     if (s.idle + 0.05 < s.sincePaste) return 'user-active';
     if (s.frontmost !== true || s.focusInBox !== true) return 'input-changed';
     if (s.mainShown !== true) return 'main-chat-not-shown';
     if (typeof s.value !== 'string' || typeof s.message !== 'string' || s.message === '' || s.value !== s.message) return 'input-changed';
+    if (s.button !== true) return 'send-button-not-found';
     if (!(s.elapsed <= s.limit - s.spare)) return 'slow';
     return 'press';
   }

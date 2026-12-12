@@ -21,11 +21,12 @@ var MuseSendRules = (function () {
   }
 
   // usableBoard(snapshot): the clipboard can be put back only if it was saved whole and did not change while it was
-  // being saved. snapshot: {items: [[type, ...]], missing: <types whose data could not be read>,
+  // being saved. snapshot: {items: [[type, ...]], missing: <types whose data could not be read>, readable: <the item
+  // list itself was read; an empty clipboard is a list of 0 items read, not a list that could not be read>,
   // before: <changeCount before>, after: <changeCount after>}. An item without any type cannot be written back (an
   // item whose owner changed answers no types), so it counts as unsaveable.
   function usableBoard(snapshot) {
-    if (!snapshot || snapshot.missing !== 0 || !Array.isArray(snapshot.items)) return false;
+    if (!snapshot || snapshot.readable !== true || snapshot.missing !== 0 || !Array.isArray(snapshot.items)) return false;
     for (var i = 0; i < snapshot.items.length; i++) if (!snapshot.items[i] || snapshot.items[i].length === 0) return false;
     return typeof snapshot.before === 'number' && snapshot.before === snapshot.after;
   }

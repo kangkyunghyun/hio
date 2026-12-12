@@ -113,7 +113,8 @@ Skill folders, docs, and what was tested: [docs/support.md](docs/support.md).
 ## Security
 
 - hio drives the app through macOS Accessibility, so the app that runs it can control other apps. Grant that only to apps you trust.
-- It types only into the app's dedicated window, presses only that window's own Send button, reads only the one tagged reply, and never sends a request twice on its own.
+- For Duet, it types only into the app's dedicated window, presses only that window's own Send button, reads only the one tagged reply, and never sends a request twice on its own.
+- Muse and Pickle are exceptions you turn on yourself (`HIO_MUSE_MAIN_CHAT=yes`, `HIO_PICKLE_MAIN_CHAT=yes`). Then hio types into that app's main chat: each send brings the app to the front for about two seconds and uses the clipboard, which is put back afterwards. It reads only its own request and the reply after it, and drops everything before the request.
 - An app like Duet can act in your name through its own connectors (for example, email). hio does not limit what the app does.
 
 Details and a Claude Code allow list: [SECURITY.md](SECURITY.md).

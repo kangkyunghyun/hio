@@ -185,7 +185,9 @@ function click(src, x, y) {
 function changes(pb) { var n = Number(ObjC.unwrap(pb.changeCount)); return isFinite(n) ? n : null; }
 function saveBoard(pb) {
   var before = changes(pb), items = [], missing = 0, its = pb.pasteboardItems;
-  for (var i = 0; i < (its ? its.count : 0); i++) {
+  // readable: the item list itself was read (nil means it could not be; an empty list is an empty clipboard)
+  var count = its && !its.isNil() ? Number(ObjC.unwrap(its.count)) : NaN, readable = isFinite(count) && count >= 0;
+  for (var i = 0; i < (readable ? count : 0); i++) {
     var it = its.objectAtIndex(i), types = it.types, m = [];
     for (var j = 0; j < (types && !types.isNil() ? types.count : 0); j++) {
       var t = types.objectAtIndex(j), d = it.dataForType(t);
@@ -193,11 +195,11 @@ function saveBoard(pb) {
     }
     items.push(m);
   }
-  return { items: items, missing: missing, before: before, after: changes(pb) };
+  return { items: items, missing: missing, readable: readable, before: before, after: changes(pb) };
 }
 function restoreBoard(pb, items) {
   pb.clearContents;
-  if (!items.length) return pb.pasteboardItems.count === 0;
+  if (!items.length) { var its = pb.pasteboardItems; return !!its && !its.isNil() && Number(ObjC.unwrap(its.count)) === 0; }
   var a = $.NSMutableArray.alloc.init;
   items.forEach(function (m) {
     var it = $.NSPasteboardItem.alloc.init;

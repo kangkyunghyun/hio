@@ -56,7 +56,7 @@ done
 # every error and busy answer has an explanation
 for c in busy:slow busy:frontmost error:main-chat-off error:accessibility error:app-not-running error:no-window \
          error:main-chat-not-found error:main-chat-not-shown error:input-not-found error:input-not-unique error:input-not-empty \
-         error:send-button-not-found error:send-button-not-found-not-cleared error:activate-failed error:focus-not-input error:paste-failed error:paste-failed-not-cleared error:user-active-not-cleared error:clipboard-unsaveable error:clipboard-changed error:clipboard-write-failed error:clipboard-not-restored \
+         error:send-button-not-found error:send-button-not-found-not-cleared error:dry-run error:dry-run-not-cleared error:activate-failed error:focus-not-input error:paste-failed error:paste-failed-not-cleared error:user-active-not-cleared error:clipboard-unsaveable error:clipboard-changed error:clipboard-write-failed error:clipboard-not-restored \
          error:input-changed error:frontmost-not-cleared error:slow-not-cleared error:main-chat-not-shown-not-cleared error:message-unreadable error:script-error error:timeout error:duplicate-tag error:reply-split \
          error:end-not-last error:reader-missing error:unexpected; do
   [ -n "$("$a" explain "$c")" ] || fail "no explanation for $c"; ok
@@ -66,7 +66,9 @@ done
 
 # arguments: bundle id, message file, a press marker file, the time limit
 : > "$tmp/calls"; osa 'send) echo sent ;;'; "$a" send /tmp/msg >/dev/null
-grep -qE '^send com.pickle.desktop /tmp/msg /.+ 3 /.+/adapters/pickle$' "$tmp/calls" || fail "send arguments: $(cat "$tmp/calls")"; ok
+grep -qE '^send com.pickle.desktop /tmp/msg /.+ 3 /.+/adapters/pickle real$' "$tmp/calls" || fail "send arguments: $(cat "$tmp/calls")"; ok
+: > "$tmp/calls"; HIO_PICKLE_DRY_RUN=1 "$a" send /tmp/msg >/dev/null
+grep -qE ' 3 /.+/adapters/pickle dry$' "$tmp/calls" || fail "dry-run arguments: $(cat "$tmp/calls")"; ok
 # after sent, only the by= line is passed on
 osa "send) printf 'sent\nby=input-cleared\nnoise line\n' ;;"
 [ "$("$a" send x)" = "$(printf 'sent\nby=input-cleared')" ] || fail "send record lines: $("$a" send x)"; ok

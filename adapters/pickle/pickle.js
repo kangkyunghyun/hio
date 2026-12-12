@@ -175,7 +175,9 @@ function changes(pb) { var n = Number(ObjC.unwrap(pb.changeCount)); return isFin
 // every item of the clipboard with every type and its bytes; missing counts the types whose data could not be read
 function saveBoard(pb) {
   var before = changes(pb), items = [], missing = 0, its = pb.pasteboardItems;
-  for (var i = 0; i < (its ? its.count : 0); i++) {
+  // readable: the item list itself was read (nil means it could not be; an empty list is an empty clipboard)
+  var count = its && !its.isNil() ? Number(ObjC.unwrap(its.count)) : NaN, readable = isFinite(count) && count >= 0;
+  for (var i = 0; i < (readable ? count : 0); i++) {
     var it = its.objectAtIndex(i), types = it.types, m = [];
     for (var j = 0; j < (types && !types.isNil() ? types.count : 0); j++) {
       var t = types.objectAtIndex(j), d = it.dataForType(t);
@@ -183,11 +185,11 @@ function saveBoard(pb) {
     }
     items.push(m);
   }
-  return { items: items, missing: missing, before: before, after: changes(pb) };
+  return { items: items, missing: missing, readable: readable, before: before, after: changes(pb) };
 }
 function restoreBoard(pb, items) {
   pb.clearContents;
-  if (!items.length) return pb.pasteboardItems.count === 0;
+  if (!items.length) { var its = pb.pasteboardItems; return !!its && !its.isNil() && Number(ObjC.unwrap(its.count)) === 0; }
   var a = $.NSMutableArray.alloc.init;
   items.forEach(function (m) {
     var it = $.NSPasteboardItem.alloc.init;
@@ -211,7 +213,7 @@ function bringFront(bundleId) { $.NSTask.launchedTaskWithLaunchPathArguments('/u
 // through Accessibility as sent but its agent does not act on it (measured); then the Send button next to the box is
 // pressed (Return does not send in Pickle: it changes the text instead). Clipboard rules are shared with the Muse adapter
 // (adapters/muse/send-rules.js: usableBoard, pasteAllowed, restoreAction, finish).
-function sendKeys(id, file, mark, limit, dir) {
+function sendKeys(id, file, mark, limit, dir, dry) {
   var started = now();
   var rulesSrc = readFile(dir + '/send-rules.js'), clipSrc = readFile(dir + '/../muse/send-rules.js');
   if (rulesSrc === null || clipSrc === null) return 'error:reader-missing';
@@ -258,25 +260,33 @@ function sendKeys(id, file, mark, limit, dir) {
     if (!C.pasteAllowed(ours, changes(pb))) return 'error:clipboard-changed';
     key(src, 9, $.kCGEventFlagMaskCommand); lastEvent = now();
     if (!waitFor(function () { return str(c.box, 'AXValue') === msg; }, 2)) return clear() ? 'error:paste-failed' : 'error:paste-failed-not-cleared';
-    // the press marker first, then the last check with nothing else before the press
+    // Find everything the last check needs first (the tree walk takes time), so that only quick reads of these same
+    // elements stand between that check and the press. Send is the button next to the box: in Pickle, Return does
+    // not send (it changes the text instead).
+    var p3 = parts(c.win), btn = sendButton(p3, c.box), mainBtn = p3.mains.length === 1 ? p3.mains[0] : null;
+    if (!btn) return clear() ? 'error:send-button-not-found' : 'error:send-button-not-found-not-cleared';
+    var holder = attr(attr(c.box, 'AXParent'), 'AXParent');
+    // the press marker, then the last check, then the press, with nothing else in between
     writeFile(mark, 'pressing');
     var g = S.gateKeys({
-      frontmost: bool(c.app.ax, 'AXFrontmost'), focusInBox: focusInBox(), mainShown: mainShown(parts(c.win)),
-      value: str(c.box, 'AXValue'), message: msg, elapsed: now() - started, limit: limit, spare: spare,
-      sincePaste: now() - lastEvent, idle: idle()
+      frontmost: bool(c.app.ax, 'AXFrontmost'), focusInBox: focusInBox(), mainShown: !!mainBtn && bool(mainBtn, 'AXSelected'),
+      value: str(c.box, 'AXValue'), message: msg,
+      button: same(attr(btn, 'AXParent'), holder) && LABELS.send.indexOf(label(btn)) >= 0 && bool(btn, 'AXEnabled'),
+      elapsed: now() - started, limit: limit, spare: spare, sincePaste: now() - lastEvent, idle: idle()
     });
-    if (g !== 'press') {
+    if (g === 'press' && dry) { writeFile(mark, ''); return clear() ? 'error:dry-run' : 'error:dry-run-not-cleared'; }   // HIO_PICKLE_DRY_RUN
+    if (g === 'press') {
+      var pr = $.AXUIElementPerformAction(btn, $('AXPress'));
+      pressed = true;
+      if (pr !== 0) return 'uncertain:press-failed';
+    } else {
       writeFile(mark, '');
       if (g === 'user-active') return clear() ? 'busy:user-active' : 'error:user-active-not-cleared';
       if (g === 'slow') return clear() ? 'busy:slow' : 'error:slow-not-cleared';
       if (g === 'main-chat-not-shown') return clear() ? 'error:main-chat-not-shown' : 'error:main-chat-not-shown-not-cleared';
+      if (g === 'send-button-not-found') return clear() ? 'error:send-button-not-found' : 'error:send-button-not-found-not-cleared';
       return 'error:input-changed';
     }
-    // Send with the button next to the box: in Pickle, Return does not send (it changes the text instead)
-    var btn = sendButton(parts(c.win), c.box);
-    if (!btn) { writeFile(mark, ''); return clear() ? 'error:send-button-not-found' : 'error:send-button-not-found-not-cleared'; }
-    if ($.AXUIElementPerformAction(btn, $('AXPress')) !== 0) { pressed = true; return 'uncertain:press-failed'; }
-    pressed = true;
     if (waitFor(function () { return str(c.box, 'AXValue') === ''; }, 6)) { fields.push('by=input-cleared'); return 'sent'; }
     return 'uncertain:input-not-cleared';
   };
@@ -402,7 +412,7 @@ function run(argv) {
       case 'trusted': return $.AXIsProcessTrusted() ? 'trusted' : 'not-trusted';
       case 'status': return status(argv[1]);
       case 'preflight': return preflight(argv[1]);
-      case 'send': return sendKeys(argv[1], argv[2], argv[3], parseFloat(argv[4]) || 30, argv[5]);
+      case 'send': return sendKeys(argv[1], argv[2], argv[3], parseFloat(argv[4]) || 30, argv[5], argv[6] === 'dry');
       case 'read': return read(argv[1], argv[2], argv[3]);
       default: return 'error:unknown-command';
     }
