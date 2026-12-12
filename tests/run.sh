@@ -296,7 +296,7 @@ run setup; [ "$code" = 0 ] || fail "setup alias"; ok
 fake "preflight) printf 'ok macos\nfail running Open the app.\nok tabbing\nfail channel Create the channel.\n' ;;"
 run check; [ "$code" = 6 ] && grep -q 'todo  running' <<<"$out" || fail "check with failures: $code $out"; ok
 # the guide lists only the missing steps, numbered, in the adapter's order
-grep -q '1. Open the app.' <<<"$out" && grep -q '2. Create the channel.' <<<"$out" && ! grep -q '3\.' <<<"$out" \
+grep -q '1. Open the app.' <<<"$out" && grep -q '2. Create the channel.' <<<"$out" && ! grep -qE '^ *3\. ' <<<"$out" \
   && [ "$(grep -n 'Open the app' <<<"$out" | cut -d: -f1)" -lt "$(grep -n 'Create the channel' <<<"$out" | cut -d: -f1)" ] || fail "guide order: $out"; ok
 inbox_count() { find "$W/inbox" -type f | wc -l | tr -d ' '; }
 for c in "ask pf1 3 1" "post t1" "open" "wait t5 1 1"; do
