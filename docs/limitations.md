@@ -32,3 +32,20 @@ hio가 보내는 요청은 Duet에게 맥 폴더와 연결된 컴퓨터를 쓰�
   These character changes are how Muse shows the text; whether Muse's own text has them is not visible from outside.
 - Muse first answers with a short "working on it" note and posts the result later as another message. The reader skips messages without the start marker, so the note and notifications in between stay out. If Muse splits the result itself over two messages, reading fails with `reply-split` and the reply stays in the chat.
 - Tested on one Mac with Muse 16.0, Korean UI.
+
+## Pickle
+
+- hio types into the user's main Pickle chat and reads it, only with `HIO_PICKLE_MAIN_CHAT=yes`. The main chat must be the conversation shown; hio does not switch to it.
+- In the live runs, two requests whose text was set through Accessibility showed as sent (`전송됨`) but got no reply within 30 and 7 minutes. A request pasted through real input was answered in 7 s. The two first requests were answered later, at a time not observed, after Pickle had been brought to the front for the later sends. So hio pastes; whether Pickle needs the paste or only the app coming to the front was not separated.
+- Each send brings Pickle to the front (measured 1,732 and 1,873 ms) and uses the clipboard, with the Muse adapter's safeguards (input idle before, the last check right before the press, clipboard snapshot and change count, separate restores). Keys or clicks the user makes in that moment can still land in Pickle.
+- Return does not send in Pickle: in one try it changed the pasted text (50 characters went missing) and sent nothing. hio presses the Send button instead.
+- A long report was answered in 10 to 20 minutes (the reply showed between two reads 10 minutes apart); a one-line question in 7 s. `ask` waits 1,800 s by default.
+- Replies are rebuilt from Pickle's fonts. Against text Pickle was asked to copy exactly (one live run, read again with the final reader):
+  - A 5-row, 4-column table came back with all rows and columns; inline code inside a cell lost its backticks (2 characters).
+  - A 13-line Python code block came back with all lines, indentation, and fences; its language label (`python`) was lost.
+  - Bold, italics, and inline code came back; a link came back as `text (address)`.
+  - A nested list came back as its 5 lines without bullets, numbers, or nesting.
+- Who wrote a row is told by the side of its bubble, which only rows on screen have. Rows off screen carry no side and only plain text, so a reply row that scrolled away is accepted by its markers alone and comes back without formatting.
+- Pickle can act on the user's mail. The request asks it to answer only in the chat; hio cannot enforce that.
+- The message list can change with Pickle's server-side UI without an app update.
+- Tested on one Mac with Pickle 1.1.3, Korean UI.
