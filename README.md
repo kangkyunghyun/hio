@@ -100,7 +100,8 @@ macOS only.
 | Target app | Status |
 |---|---|
 | Claude Duet | supported |
-| Muse by Meta | planned |
+| Muse by Meta | opt-in, uses your main chat ([details](#muse-opt-in-uses-your-main-chat)) |
+| Pickle | opt-in, uses your main chat ([details](#pickle-opt-in-uses-your-main-chat)) |
 
 | Coding agent | Status |
 |---|---|
