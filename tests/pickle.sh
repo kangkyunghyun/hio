@@ -95,7 +95,7 @@ printf '[hio request t-7]\nbody\n' > "$tmp/msg7"
 st="$TMPDIR/hio-pickle-$(id -u)/t-7.json"
 grep -qxF "send com.pickle.desktop $tmp/msg7 $(sed -n 's/^send [^ ]* [^ ]* \([^ ]*\) .*/\1/p' "$tmp/calls") 3 $repo/adapters/pickle real ax $st" "$tmp/calls" || fail "send record file: $(cat "$tmp/calls")"; ok
 grep -qxF "read com.pickle.desktop t-7 $repo/adapters/pickle $st" "$tmp/calls" || fail "read record file: $(cat "$tmp/calls")"; ok
-[ "$(stat -f %Lp "$TMPDIR/hio-pickle-$(id -u)" 2>/dev/null || stat -c %a "$TMPDIR/hio-pickle-$(id -u)")" = 700 ] || fail "the record folder is this user's only"; ok
+[ -n "$(find "$TMPDIR/hio-pickle-$(id -u)" -maxdepth 0 -type d -perm 700)" ] || fail "the record folder is this user's only"; ok
 # a tag that is not a plain name, or a folder that is a link, gives no record file
 : > "$tmp/calls"; "$a" read '../x' >/dev/null
 grep -qE '^read com.pickle.desktop \.\./x /.+/adapters/pickle $' "$tmp/calls" || fail "odd tag: $(cat "$tmp/calls")"; ok
