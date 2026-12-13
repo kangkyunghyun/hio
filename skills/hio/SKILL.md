@@ -1,6 +1,6 @@
 ---
 name: hio
-description: hio (hand it off; formerly hand-it-off) hands a task the user asked for to a personal agent app on this Mac (Claude Duet; Muse by Meta and Pickle when the user turned them on) and brings the app's reply back into this conversation. macOS only. The hio command (run `hio`) types the request into the app's dedicated conversation window through macOS Accessibility and saves only the one tagged reply to a local file. Duet's main conversation is never used; Muse and Pickle are used only after the user turns on HIO_MUSE_MAIN_CHAT or HIO_PICKLE_MAIN_CHAT; hio then types into that app's main chat and reads only its own request and reply. Use when the user says "hand this off", "hand it off to", "delegate this to an agent app", "send this to another agent", or names the app, for example "ask Duet", "hand this to Duet", "have Duet research this", "run this on Duet", or in Korean "넘겨", "다른 에이전트한테 맡겨", "듀엣한테 맡겨", "듀엣에 시켜", "듀엣한테 넘겨", "Duet에 맡겨", "듀엣으로 조사해". Unofficial; not affiliated with Anthropic or Meta.
+description: hio (hand it off; formerly hand-it-off) hands a task the user asked for to a personal agent app on this Mac (Claude Duet by default; Muse by Meta or Pickle when the user names them) and brings the app's reply back into this conversation. macOS only. The hio command types the request into the app through macOS Accessibility and saves only the one tagged reply to a local file. Duet: a dedicated window, never its main conversation. Muse and Pickle: the user's main chat, only when the user names that app for the request (--app muse, --app pickle) or turned it on; hio reads only its own request and reply. Use when the user says "hand this off", "delegate this to an agent app", "send this to another agent", or names the app: "ask Duet", "hand this to Duet", "have Duet research this", "ask Muse", "hand this to Pickle", or in Korean "넘겨", "다른 에이전트한테 맡겨", "듀엣한테 맡겨", "Duet에 맡겨", "듀엣으로 조사해", "Muse에 맡겨", "뮤즈한테 맡겨", "Pickle에 맡겨", "피클한테 맡겨". Unofficial; not affiliated with Anthropic or Meta.
 ---
 
 # hio
@@ -16,10 +16,14 @@ Use `hio` if it is on PATH (`command -v hio`). Otherwise try `~/.hio/bin/hio` (t
 | App | `--app` | Status |
 |---|---|---|
 | Claude Duet | `duet` | supported (default) |
-| Muse by Meta | `muse` | off until the user sets `HIO_MUSE_MAIN_CHAT=yes`; then it types into the user's main Muse chat |
-| Pickle | `pickle` | off until the user sets `HIO_PICKLE_MAIN_CHAT=yes`; then it types into the user's main Pickle chat |
+| Muse by Meta | `muse` | only when the user names Muse for the request, or set `HIO_MUSE_MAIN_CHAT=yes`; it types into the user's main Muse chat |
+| Pickle | `pickle` | only when the user names Pickle for the request, or set `HIO_PICKLE_MAIN_CHAT=yes`; it types into the user's main Pickle chat |
 
-If the user names an app, pass it with `--app`. Otherwise the default is `HIO_APP`, else `duet`. Never set `HIO_MUSE_MAIN_CHAT` or `HIO_PICKLE_MAIN_CHAT` yourself (Pickle works the same way): if `check --app muse` says it is off, tell the user what it means (hio would type into their main Muse chat; a send usually leaves Muse in the background, but can bring Muse to the front for about two seconds and use the clipboard) and let them decide.
+If the user names an app, pass it with `--app`. Otherwise do not pass `--app`: the default is `HIO_APP`, else `duet`.
+
+Pass `--app muse` or `--app pickle` only when the user named Muse or Pickle for this request ("ask Muse", "hand this to Pickle", "Muse에 맡겨", "Pickle에 맡겨"). Never pick them on your own, for example because Duet failed or is not set up. Naming the app is the user's consent for that one request: `--app muse` or `--app pickle` on the command line lets hio type into and read that app's main chat without any setting, and `hio wait <id>` reads that request's reply later. Never set `HIO_MUSE_MAIN_CHAT` or `HIO_PICKLE_MAIN_CHAT` yourself (they allow every request), and do not set `HIO_APP` to choose an app. If the app is not running, needs sign-in, or lacks a permission, hio exits 6: give the printed steps to the user; never switch to another app, and never start or sign in to the app yourself.
+
+When you report a Muse or Pickle result, tell the user that the request and the reply stay in their main chat of that app. For Muse, also say that a send can bring Muse to the front for about two seconds and use the clipboard (put back afterwards).
 
 ## Use it
 
@@ -55,7 +59,7 @@ Run `retry` and `post` again only when nothing went out: exit 2 from sending, or
 
 ## Setup comes first
 
-Before the first request in a conversation, run `hio check --app duet`. It looks only and changes nothing. If it exits 6, setup is missing: pass the printed steps to the user as they are, in order, and wait. The user does them by hand (create the channel, grant Accessibility and Automation, set window tabbing, open Duet and sign in); do not change app or system settings yourself. Run `check` again after the user says they are done. Every command that sends or reads runs the same check and exits 6 without sending anything, so treat exit 6 from `ask` the same way.
+Before the first request in a conversation, run `hio check` with the `--app` you will use (for example `hio check --app duet`). It looks only and changes nothing. If it exits 6, setup is missing: pass the printed steps to the user as they are, in order, and wait. The user does them by hand (create the channel, grant Accessibility and Automation, set window tabbing, open Duet and sign in); do not change app or system settings yourself. Run `check` again after the user says they are done. Every command that sends or reads runs the same check and exits 6 without sending anything, so treat exit 6 from `ask` the same way.
 
 ## What the command does and never does
 

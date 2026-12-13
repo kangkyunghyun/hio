@@ -4,7 +4,9 @@
 # reads it. It does nothing until the user turns that on. A send sets the input box through Accessibility and presses
 # Send, without bringing Pickle to the front; while the reply is awaited, read may minimize Pickle's window and restore
 # it so that Pickle brings the reply in. Settings (environment only; the core exports config file values):
-#   HIO_PICKLE_MAIN_CHAT  exactly yes: allow hio to use the main Pickle chat (required; any other value refuses)
+#   HIO_PICKLE_MAIN_CHAT  exactly yes: allow hio to use the main Pickle chat for every request (any other value: no).
+#                         Without it, only a call that names Pickle (hio ... --app pickle) uses it: bin/hio then passes
+#                         HIO_NAMED_APP=pickle, taken from its command line only, never from a setting.
 #   HIO_PICKLE_SEND       ax (default, also when empty) or paste: bring Pickle to the front, paste through the
 #                         clipboard, and put the front app, the pointer, and the clipboard back. Any other value refuses.
 #   HIO_PICKLE_APP_ID     Pickle bundle id                                   default com.pickle.desktop
@@ -17,7 +19,9 @@ here=$(cd "$(dirname "$0")" && pwd -P)
 APP_ID=${HIO_PICKLE_APP_ID:-com.pickle.desktop}
 OSA=${HIO_OSASCRIPT:-osascript}
 # only the exact word yes turns it on; 1, true, YES, on, and anything else leave it off
-ON=""; [ "${HIO_PICKLE_MAIN_CHAT:-}" != yes ] || ON=1
+ON=""; [ "${HIO_PICKLE_MAIN_CHAT:-}" != yes ] || ON=setting
+# a call that named Pickle with --app on the hio command line: the user chose Pickle for this request (bin/hio sets it)
+[ -n "$ON" ] || [ "${HIO_NAMED_APP:-}" != pickle ] || ON=named
 WAY=${HIO_PICKLE_SEND:-ax}; case $WAY in ax|paste) ;; *) WAY="" ;; esac   # "": a value that is refused
 
 # state <tag>: the file where read keeps what it needs between reads of one request (when it was sent, how often the
@@ -68,8 +72,8 @@ off() { echo "error:main-chat-off"; exit 0; }
 cmd=${1:-}; shift || true
 case $cmd in
   about)
-    if [ -n "$ON" ]; then echo "Pickle (unofficial): types into and reads the user's main Pickle chat (HIO_PICKLE_MAIN_CHAT=yes); script time limit ${TIMEOUT}s${raised:+ ($(raised_note))}"
-    else echo "Pickle (unofficial): off until HIO_PICKLE_MAIN_CHAT=yes (hio would use the user's main Pickle chat)"; fi ;;
+    if [ -n "$ON" ]; then echo "Pickle (unofficial): types into and reads the user's main Pickle chat ($([ "$ON" = named ] && echo 'named with --app pickle for this call' || echo 'HIO_PICKLE_MAIN_CHAT=yes')); script time limit ${TIMEOUT}s${raised:+ ($(raised_note))}"
+    else echo "Pickle (unofficial): off until a request names it with --app pickle, or HIO_PICKLE_MAIN_CHAT=yes (hio would use the user's main Pickle chat)"; fi ;;
   template) cat "$here/reply.md" ;;
   status)
     [ -n "$ON" ] || off
@@ -117,7 +121,7 @@ case $cmd in
     echo "ok macos"
     [ -z "$raised" ] || echo "ok time-limit ($(raised_note))"
     if [ -z "$ON" ]; then
-      echo "fail main-chat Pickle has no conversation hio can use on its own, so hio would type into your main Pickle chat and read it (it reads only its own request and the reply after it). To allow that, set HIO_PICKLE_MAIN_CHAT=yes (exactly yes) in ~/.config/hio/config."
+      echo "fail main-chat Pickle has no conversation hio can use on its own, so hio would type into your main Pickle chat and read it (it reads only its own request and the reply after it). To allow that for one request, name Pickle with --app pickle on the command (hio ask --app pickle); to allow it for every request, set HIO_PICKLE_MAIN_CHAT=yes (exactly yes) in ~/.config/hio/config."
       exit 0
     fi
     echo "ok main-chat-allowed"
@@ -156,7 +160,7 @@ case $cmd in
         app-not-running) echo "Pickle is not running, so the reply could not be read. $sent Open Pickle, then wait for the reply." ;;
         no-window) echo "Pickle shows no chat window, so the reply could not be read. $sent Click Pickle in the Dock, then wait for the reply." ;;
         main-chat-not-found) echo "the main chat was not found in Pickle, so the reply could not be read. $sent Show the main chat (기본 채팅), then wait for the reply." ;;
-        main-chat-off) echo "HIO_PICKLE_MAIN_CHAT is not yes, so the main Pickle chat was not read. $sent Set it again, then wait for the reply." ;;
+        main-chat-off) echo "HIO_PICKLE_MAIN_CHAT is not yes and Pickle was not named with --app pickle, so the main Pickle chat was not read. $sent Run wait again with --app pickle (or set HIO_PICKLE_MAIN_CHAT=yes again), then wait for the reply." ;;
         timeout) echo "reading Pickle did not finish within ${TIMEOUT}s. $sent Check that Pickle responds, then wait for the reply." ;;
         window-minimized|waiting:window-minimized) echo "Pickle's window is minimized, and hio does not restore a window you minimized; Pickle may not bring the reply in until its window is shown. $sent Click Pickle in the Dock (or wait for the reply there), then wait again." ;;
         *) "$0" explain "$1" ;;
@@ -171,7 +175,7 @@ case $cmd in
       input-not-set-not-cleared) echo "Pickle's input box did not take the request exactly, so nothing was sent, but part of it may be in the box. Clear it in Pickle before running again." ;;
       window-minimized) echo "Pickle's window is minimized, and hio does not restore a window you minimized, so nothing was sent. Click Pickle in the Dock so its window is open (it may stay behind other windows), then run again." ;;
       error:*) "$0" explain "${1#error:}" ;;
-      main-chat-off) echo "the Pickle adapter is off: Pickle has no conversation of its own for hio, so it would use your main Pickle chat. Set HIO_PICKLE_MAIN_CHAT=yes (exactly yes; other values such as 1 or true leave it off) in ~/.config/hio/config to allow that. Nothing was sent or read." ;;
+      main-chat-off) echo "the Pickle adapter is off: Pickle has no conversation of its own for hio, so it would use your main Pickle chat. To allow that for one request, name Pickle with --app pickle; for every request, set HIO_PICKLE_MAIN_CHAT=yes (exactly yes; other values such as 1 or true leave it off) in ~/.config/hio/config. Nothing was sent or read." ;;
       accessibility) echo "Accessibility permission is missing. Enable the app that runs this command (Terminal, iTerm, your agent app) in System Settings > Privacy & Security > Accessibility, then run again." ;;
       app-not-running) echo "Pickle is not running. Open Pickle and sign in, then run again (bundle id $APP_ID; change it with HIO_PICKLE_APP_ID)." ;;
       no-window) echo "Pickle shows no chat window with an input box. Click Pickle in the Dock so its window is open, then run again." ;;

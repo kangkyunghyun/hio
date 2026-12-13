@@ -295,6 +295,47 @@ set +e; env -u HIO_APP HIO_CONFIG="$tmp/config2" "$h" open >/dev/null 2>&1; set 
 grep -q '^other open' "$tmp/calls" || fail "default app from config"; ok
 fake ''
 
+# HIO_NAMED_APP: the core tells the adapter that --app on this command line named it, and nothing else does. A value
+# from the environment, the old prefix, or the config file is dropped; the adapter always gets the variable, empty
+# unless named. A send made that way is recorded (named=yes) so wait reads it without --app; an adapter cannot add that.
+mkdir -p "$A/named"
+cat > "$A/named/adapter.sh" <<EOF
+#!/bin/sh
+echo "named=\${HIO_NAMED_APP-unset}" >> "$tmp/named"
+case \$1 in
+about) echo "Named app" ;;
+template) printf '[req {{TAG}}]\n{{BODY}}\n[result:{{TAG}}] [end:{{TAG}}] [failed:{{TAG}}]\n' ;;
+preflight) printf 'ok macos\n' ;;
+open) echo ready ;;
+status) printf 'ready\nfrontmost=no\ninput=empty\n' ;;
+send) printf 'sent\nnamed=yes\nby=input-cleared\n' ;;
+read) printf 'reply\n[result:%s]\nok\n[end:%s]\n' "\$2" "\$2" ;;
+explain) echo "next step" ;;
+*) echo error:unknown-command ;;
+esac
+EOF
+chmod +x "$A/named/adapter.sh"
+seen() { sort -u "$tmp/named" | paste -sd, -; }   # what the adapter got across one command
+printf 'HIO_NAMED_APP=named\nHIO_APP=named\n' > "$tmp/config-named"
+: > "$tmp/named"; HIO_APP=named "$h" check >/dev/null 2>&1; [ "$(seen)" = "named=" ] || fail "not named: $(seen)"; ok
+: > "$tmp/named"; HIO_APP=named HIO_NAMED_APP=named "$h" check >/dev/null 2>&1; [ "$(seen)" = "named=" ] || fail "from the environment: $(seen)"; ok
+: > "$tmp/named"; HIO_APP=named HAND_IT_OFF_NAMED_APP=named "$h" check >/dev/null 2>&1; [ "$(seen)" = "named=" ] || fail "from the old prefix: $(seen)"; ok
+: > "$tmp/named"; env -u HIO_APP HIO_CONFIG="$tmp/config-named" "$h" check >/dev/null 2>&1; [ "$(seen)" = "named=" ] || fail "from the config file: $(seen)"; ok
+: > "$tmp/named"; "$h" check --app named >/dev/null 2>&1; [ "$(seen)" = "named=named" ] || fail "--app named: $(seen)"; ok
+: > "$tmp/named"; "$h" --app=named check >/dev/null 2>&1; [ "$(seen)" = "named=named" ] || fail "--app=named: $(seen)"; ok
+# posted with --app: recorded once, by the core; posted through HIO_APP: not recorded, even if the adapter says so
+echo x | "$h" new nm1 >/dev/null; "$h" post nm1 --app named 2>/dev/null || fail "post nm1"
+[ "$(grep -c '^named=' "$W/outbox/nm1.sent")" = 1 ] && grep -qx 'named=yes' "$W/outbox/nm1.sent" || fail "nm1 record: $(cat "$W/outbox/nm1.sent")"; ok
+echo x | "$h" new nm2 >/dev/null; HIO_APP=named "$h" post nm2 2>/dev/null || fail "post nm2"
+! grep -q '^named=' "$W/outbox/nm2.sent" || fail "an adapter must not mark a send as named: $(cat "$W/outbox/nm2.sent")"; ok
+# wait (no --app; HIO_APP is another app) reads from the app the id went to, named only if the send was
+: > "$tmp/named"; "$h" wait nm1 5 1 >/dev/null 2>&1 || fail "wait nm1"; grep -qx 'named=named' "$tmp/named" && ! grep -qx 'named=' "$tmp/named" || fail "wait nm1: $(seen)"; ok
+: > "$tmp/named"; "$h" wait nm2 5 1 >/dev/null 2>&1 || fail "wait nm2"; [ "$(seen)" = "named=" ] || fail "wait nm2: $(seen)"; ok
+# --app names only that app: an id sent to another app is read without the name
+echo x | "$h" new nm3 >/dev/null; HIO_APP=named "$h" post nm3 2>/dev/null || fail "post nm3"
+: > "$tmp/named"; "$h" wait nm3 5 1 --app fake >/dev/null 2>&1 || fail "wait nm3"; [ "$(seen)" = "named=" ] || fail "wait nm3 --app fake: $(seen)"; ok
+rm -rf "$A/named"
+
 # setup checks (preflight): check shows every line; a failure stops every command before anything is sent
 run check; [ "$code" = 0 ] && grep -q 'ok    macos' <<<"$out" && grep -q 'app: fake (Fake app)' <<<"$out" && grep -q 'ready: nothing to set up' <<<"$out" || fail "check: $out"; ok
 run setup; [ "$code" = 0 ] || fail "setup alias"; ok

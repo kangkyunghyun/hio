@@ -31,6 +31,13 @@ Before calling an adapter the core exports every `HIO_*` setting from the config
 already set in the environment, so an adapter reads its settings (`HIO_<APP>_<KEY>`) from the
 environment only. Adapters keep no state of their own.
 
+The core also gives every adapter call `HIO_NAMED_APP`: the adapter's own name if `--app` on this command line named
+it (or, for `wait`, if the request being read was sent that way: `named=yes` in `outbox/<id>.sent`), and empty
+otherwise. It is not a setting: a value in the environment (also `HAND_IT_OFF_NAMED_APP`) or the config file is
+dropped, `HIO_APP` never sets it, and an adapter's send fields cannot add `named=` to the record. A passed setup check
+is remembered separately for named and not named calls. Muse and Pickle take it as the user's consent for that one
+request.
+
 ## Commands
 
 Every command prints its result on standard output and exits 0, even on failure. The first line is a
@@ -76,7 +83,7 @@ A reply without these lines is saved as before.
 ## Rules every adapter keeps
 
 - Use only one dedicated conversation, channel, or window per app. If it is missing or cannot be told apart from the user's own conversations, answer `error:<code>`. Never fall back to the user's main conversation, and never take the app's main window as the dedicated window, even when it shows the same conversation (Duet: the window with identifier `main` or a sidebar outline is excluded; titles compare case-sensitively). If a check of the window fails, answer an error (`unknown` is not `ready`).
-- The one exception is Muse, which has no conversation an outside tool can have to itself. Its adapter works in the user's main Muse chat, and only after the user sets `HIO_MUSE_MAIN_CHAT=yes`; until then every command answers `error:main-chat-off` and `preflight` says why. Its reader finds the user message carrying this attempt's request line (`[hio request <tag>]`), drops everything before it in code, and turns only the one assistant message with this attempt's start marker into text. No other message's text goes into any output, record, or error message. See [Muse](#muse) below. Pickle is handled the same way (`HIO_PICKLE_MAIN_CHAT`), with its own rules: see [Pickle](#pickle).
+- The one exception is Muse, which has no conversation an outside tool can have to itself. Its adapter works in the user's main Muse chat, and only for a command that names Muse with `--app muse` (`HIO_NAMED_APP=muse`) or after the user sets `HIO_MUSE_MAIN_CHAT=yes`; otherwise every command answers `error:main-chat-off` and `preflight` says why. Its reader finds the user message carrying this attempt's request line (`[hio request <tag>]`), drops everything before it in code, and turns only the one assistant message with this attempt's start marker into text. No other message's text goes into any output, record, or error message. See [Muse](#muse) below. Pickle is handled the same way (`HIO_PICKLE_MAIN_CHAT`), with its own rules: see [Pickle](#pickle).
 - Open the dedicated window only when it is missing, and reuse it. Do not change what the user sees in other windows (selection, scroll, view, focus). Do not close the dedicated window.
 - If the app is the frontmost app, answer `busy:frontmost`. If the input box already has text, answer an error and never overwrite it.
 - Find the send button by something stable (an accessibility identifier) inside the input's composer, and press it only if exactly one matches. Refuse buttons that would act outside the conversation (for example an email draft's send button).
@@ -105,7 +112,7 @@ request. Fake-`osascript` tests alone are not enough, because they cannot show w
 
 `adapters/muse/` is the one adapter that does not have a conversation of its own, so it differs from the rules above in these ways. Everything else holds.
 
-- **Off by default.** Until `HIO_MUSE_MAIN_CHAT` is exactly `yes` (not `1`, `true`, `YES`, or `on`), `status`, `open`, `send`, and `read` answer `error:main-chat-off` without running anything, and `preflight` fails with the reason.
+- **Off by default.** Unless `HIO_NAMED_APP` is exactly `muse` (the command named Muse with `--app`; see [What the core does](#what-the-core-does)) or `HIO_MUSE_MAIN_CHAT` is exactly `yes` (not `1`, `true`, `YES`, or `on`), `status`, `open`, `send`, and `read` answer `error:main-chat-off` without running anything, and `preflight` fails with the reason.
 - **The window.** The main Muse window (accessibility identifier `hatch-full`). `open` only checks it and never opens or changes anything.
 - **The input box.** Muse's input box, its Send and Stop buttons, and its Attach button sit inside one element that the accessibility tree shows as a button with no children (classes `rounded-32`, `backdrop-blur-elevation-01`, `cursor-text`). Its value cannot be set, and pressing it opens the file picker, so it is never pressed. Its title lists the labels inside it, and `status` reads the box's state from the last label: Attach file (`파일 첨부`) means empty, Send (`보내기`) means text, Stop (`중지`) means Muse is answering (`busy:slow`). Other UI languages answer `input=unknown`.
 - **Sending** (`muse.js send`, `HIO_MUSE_SEND=keys|paste`, default `keys`; any other value answers `error:send-mode` before Muse is touched, and `preflight` fails with it). Starts only if Muse is not frontmost and the box is empty.
@@ -118,7 +125,7 @@ request. Fake-`osascript` tests alone are not enough, because they cannot show w
 
 `adapters/pickle/` works in the user's main Pickle chat. It differs from the rules above in these ways; everything else holds.
 
-- **Off by default.** Until `HIO_PICKLE_MAIN_CHAT` is exactly `yes` (not `1`, `true`, `YES`, or `on`), `status`, `open`, `send`, and `read` answer `error:main-chat-off` without running anything, and `preflight` fails with the reason.
+- **Off by default.** Unless `HIO_NAMED_APP` is exactly `pickle` (the command named Pickle with `--app`) or `HIO_PICKLE_MAIN_CHAT` is exactly `yes` (not `1`, `true`, `YES`, or `on`), `status`, `open`, `send`, and `read` answer `error:main-chat-off` without running anything, and `preflight` fails with the reason.
 - **The window and the main chat.** Pickle's standard window that holds a settable text area and the message list (an `AXTable`). The main chat must be the conversation shown: the sidebar button labeled `기본 채팅` (`Main chat`) has `AXSelected` true. hio never selects it; if another conversation is shown, `send` stops with `main-chat-not-shown` and `read` waits (`waiting:main-chat-not-shown`).
 - **Sending** (`pickle.js send`, `HIO_PICKLE_SEND`: exactly `ax`, the default also when empty, or `paste`; any other value answers `error:send-mode` without touching Pickle, and `preflight` fails).
   - `ax`: it starts only if Pickle is not frontmost, the main chat is shown, the input box (the one settable text area outside the message list) is empty, and the window is not minimized (`window-minimized`; hio never restores a window the user minimized). It sets the box's `AXValue` to the message and waits until the box reads back exactly the message. Pickle shows the Send button only once it has taken the text, which can take a moment while it is behind, so it waits up to 3 s for the enabled button. Then it writes the press marker and makes the last check (`send-rules.js` `gateAx`): the box holds exactly the message (else `input-changed`, and the box is left alone), Pickle is not frontmost, the main chat is still selected, the button is still the enabled Send button of the same composer, and there is time to spare. Any other failure before the press clears the box (only while it holds exactly the message). No key, click, or clipboard is used, and Pickle is not brought to the front. It reports `window=shown|minimized` (the window at the start), kept in `outbox/<id>.sent`.

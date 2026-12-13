@@ -26,7 +26,7 @@ To get a file back, ask for it by name in the request (for example "a Markdown t
 
 ## Setup check
 
-`ask`, `post`, `open`, and `wait` (while a reply is pending) first check, in order: macOS, the app installed, the app running, Automation permission for System Events, Accessibility permission, the app's main window (signed in), window tabbing set to manual, the dedicated channel, and its window. For Muse: macOS, `HIO_MUSE_MAIN_CHAT=yes`, Muse installed and running, Accessibility permission, Muse's chat window, its input box (English or Korean labels), and its message list. For Pickle: macOS, `HIO_PICKLE_MAIN_CHAT=yes`, `HIO_PICKLE_SEND` (`ax` or `paste`), Pickle installed and running, Accessibility permission, its chat window (not minimized), the main chat shown, its input box, and its message list. If anything is missing, nothing is sent or read: the command prints only the missing steps, numbered, and exits 6. A full pass is remembered for `HIO_PREFLIGHT_TTL` seconds (default 600) per version, app, and app settings; any failure or app error checks again. `check` always checks and shows every line.
+`ask`, `post`, `open`, and `wait` (while a reply is pending) first check, in order: macOS, the app installed, the app running, Automation permission for System Events, Accessibility permission, the app's main window (signed in), window tabbing set to manual, the dedicated channel, and its window. For Muse: macOS, Muse named with `--app muse` or `HIO_MUSE_MAIN_CHAT=yes`, Muse installed and running, Accessibility permission, Muse's chat window, its input box (English or Korean labels), and its message list. For Pickle: macOS, Pickle named with `--app pickle` or `HIO_PICKLE_MAIN_CHAT=yes`, `HIO_PICKLE_SEND` (`ax` or `paste`), Pickle installed and running, Accessibility permission, its chat window (not minimized), the main chat shown, its input box, and its message list. If anything is missing, nothing is sent or read: the command prints only the missing steps, numbered, and exits 6. A full pass is remembered for `HIO_PREFLIGHT_TTL` seconds (default 600) per version, app, and app settings; any failure or app error checks again. `check` always checks and shows every line.
 
 ## Exit codes
 
@@ -56,9 +56,9 @@ The old names still work: `HAND_IT_OFF_*`, in the environment or the config file
 | `HIO_PREFLIGHT_TTL` | `600` seconds a passed setup check is remembered |
 | `HIO_DUET_CHANNEL` | `hand-it-off` |
 | `HIO_DUET_APP_ID` | `com.anthropic.aibo.macOS` |
-| `HIO_MUSE_MAIN_CHAT` | unset (off). Exactly `yes` lets `--app muse` type into and read your main Muse chat; see [Muse](../README.md#muse-opt-in-uses-your-main-chat) |
+| `HIO_MUSE_MAIN_CHAT` | unset (off). Exactly `yes` lets every request for Muse type into and read your main Muse chat. Without it, only a command that names Muse with `--app muse` does, for that request (and `wait` for its reply); `HIO_APP=muse` alone does not; see [Muse](../README.md#muse-opt-in-uses-your-main-chat) |
 | `HIO_MUSE_APP_ID` | `com.meta.endo` |
-| `HIO_PICKLE_MAIN_CHAT` | unset (off). Exactly `yes` lets `--app pickle` type into and read your main Pickle chat; see [Pickle](../README.md#pickle-opt-in-uses-your-main-chat) |
+| `HIO_PICKLE_MAIN_CHAT` | unset (off). Exactly `yes` lets every request for Pickle type into and read your main Pickle chat. Without it, only a command that names Pickle with `--app pickle` does, for that request (and `wait` for its reply); `HIO_APP=pickle` alone does not; see [Pickle](../README.md#pickle-opt-in-uses-your-main-chat) |
 | `HIO_PICKLE_SEND` | `ax` (also when unset or empty): Pickle stays where it is; the request goes in through Accessibility, and while the reply is awaited Pickle's window may be minimized and restored so it shows. `paste`: Pickle comes to the front for about two seconds and the clipboard is used. Any other value refuses |
 | `HIO_PICKLE_APP_ID` | `com.pickle.desktop` |
 | `HIO_OSA_TIMEOUT` | `30` seconds per AppleScript call; at least 20 (a smaller value is raised to 20, and `check` says so) |

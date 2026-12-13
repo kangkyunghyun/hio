@@ -62,12 +62,17 @@ To hand a task over without waiting for the reply, use `new` and `post`: `echo "
 
 ## Muse (opt-in, uses your main chat)
 
-Muse by Meta has no conversation that hio could have to itself, so with `--app muse` hio **types into your main Muse chat and reads that chat**. It is off until you turn it on:
+Muse by Meta has no conversation that hio could have to itself, so with `--app muse` hio **types into your main Muse chat and reads that chat**. It does so only when you choose Muse:
+
+- **For one request**, name Muse: say "ask Muse" or "hand this to Muse" to your coding agent, and it runs `hio ask --app muse`. Naming Muse with `--app muse` on the command line allows that one request (and reading its reply with `hio wait`), with no setting.
+- **For every request**, turn it on in the config file:
 
 ```bash
 echo 'HIO_MUSE_MAIN_CHAT=yes' >> ~/.config/hio/config
 hio check --app muse
 ```
+
+A request that does not name Muse never goes to Muse. Setting `HIO_APP=muse` alone does not allow it either.
 
 What it does there:
 
@@ -85,14 +90,17 @@ What it does there:
 
 ## Pickle (opt-in, uses your main chat)
 
-Pickle has no conversation that hio could have to itself, so with `--app pickle` hio **types into your main Pickle chat (기본 채팅) and reads that chat**. It is off until you turn it on:
+Pickle has no conversation that hio could have to itself, so with `--app pickle` hio **types into your main Pickle chat (기본 채팅) and reads that chat**. It does so only when you choose Pickle:
+
+- **For one request**, name Pickle: say "ask Pickle" or "hand this to Pickle" to your coding agent, and it runs `hio ask --app pickle`. Naming Pickle with `--app pickle` on the command line allows that one request (and reading its reply with `hio wait`), with no setting.
+- **For every request**, turn it on in the config file:
 
 ```bash
 echo 'HIO_PICKLE_MAIN_CHAT=yes' >> ~/.config/hio/config
 hio check --app pickle
 ```
 
-Only the exact value `yes` turns it on. What it does there:
+Only the exact value `yes` turns it on. A request that does not name Pickle never goes to Pickle, and `HIO_APP=pickle` alone does not allow it. What it does there:
 
 - **Sending.** hio puts the request into the input box through Accessibility and presses the Send button next to the box. Pickle is not brought to the front, and the keyboard, the pointer, and the clipboard are not used, so nothing you type elsewhere lands in Pickle. It starts only when Pickle is not the frontmost app, the main chat is the one shown, the input box is empty, and Pickle's window is not minimized. Right before pressing, it checks again that Pickle is still not in front and the box holds exactly the request. Return is never used (it does not send in Pickle).
 - **While the reply is awaited.** Pickle does not bring a reply in while its window is covered by other windows and it is not the frontmost app. So while the reply is still missing, hio minimizes Pickle's window and restores it: the window then shows on top of your other windows, while Pickle stays in the background and the keyboard stays where it was. This happens at the first read after the send, then at most every 2 minutes, at most 15 times per request, and stops once the reply is there; `outbox/<id>.read` records how many times (`refresh=`). In the live runs, once was enough. A window you minimized is never restored: hio says so and keeps waiting.
@@ -123,7 +131,7 @@ Skill folders, docs, and what was tested: [docs/support.md](docs/support.md).
 
 - hio drives the app through macOS Accessibility, so the app that runs it can control other apps. Grant that only to apps you trust.
 - For Duet, it types only into the app's dedicated window, presses only that window's own Send button, reads only the one tagged reply, and never sends a request twice on its own.
-- Muse and Pickle are exceptions you turn on yourself (`HIO_MUSE_MAIN_CHAT=yes`, `HIO_PICKLE_MAIN_CHAT=yes`). Then hio types into that app's main chat. For Muse, a send stays in the background (key events to Muse only) when Muse's input box has the focus inside Muse; otherwise it brings Muse to the front for about two seconds and uses the clipboard, which is put back afterwards. For Pickle, the request goes in through Accessibility without bringing Pickle to the front; while the reply is awaited, Pickle's window may be minimized and restored, so it shows on top of other windows. It reads only its own request and the reply after it, and drops everything before the request.
+- Muse and Pickle are exceptions you choose yourself: for one request by naming the app (`--app muse`, `--app pickle`), or for every request with a setting (`HIO_MUSE_MAIN_CHAT=yes`, `HIO_PICKLE_MAIN_CHAT=yes`). Then hio types into that app's main chat. For Muse, a send stays in the background (key events to Muse only) when Muse's input box has the focus inside Muse; otherwise it brings Muse to the front for about two seconds and uses the clipboard, which is put back afterwards. For Pickle, the request goes in through Accessibility without bringing Pickle to the front; while the reply is awaited, Pickle's window may be minimized and restored, so it shows on top of other windows. It reads only its own request and the reply after it, and drops everything before the request.
 - An app like Duet can act in your name through its own connectors (for example, email). hio does not limit what the app does.
 
 Details and a Claude Code allow list: [SECURITY.md](SECURITY.md).

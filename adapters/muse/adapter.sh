@@ -2,7 +2,9 @@
 # hio adapter for the Muse Mac app by Meta (unofficial; not affiliated with Meta). Interface: docs/adapters.md.
 # Muse has no conversation hio could use on its own, so this adapter types into the user's main Muse chat and reads
 # it. It does nothing until the user turns that on. Settings (environment only; the core exports config file values):
-#   HIO_MUSE_MAIN_CHAT  exactly yes: allow hio to use the main Muse chat (required; any other value refuses)
+#   HIO_MUSE_MAIN_CHAT  exactly yes: allow hio to use the main Muse chat for every request (any other value: no).
+#                       Without it, only a call that names Muse (hio ... --app muse) uses it: bin/hio then passes
+#                       HIO_NAMED_APP=muse, taken from its command line only, never from a setting.
 #   HIO_MUSE_SEND       keys (the default when not set): Muse stays where it is; the request goes to Muse's process as
 #                       key events, and the send switches to paste in the same attempt when that cannot be used.
 #                       paste: always bring Muse to the front and paste through the clipboard. Any other value,
@@ -17,7 +19,9 @@ here=$(cd "$(dirname "$0")" && pwd -P)
 APP_ID=${HIO_MUSE_APP_ID:-com.meta.endo}
 OSA=${HIO_OSASCRIPT:-osascript}
 # only the exact word yes turns it on; 1, true, YES, on, and anything else leave it off
-ON=""; [ "${HIO_MUSE_MAIN_CHAT:-}" != yes ] || ON=1
+ON=""; [ "${HIO_MUSE_MAIN_CHAT:-}" != yes ] || ON=setting
+# a call that named Muse with --app on the hio command line: the user chose Muse for this request (bin/hio sets it)
+[ -n "$ON" ] || [ "${HIO_NAMED_APP:-}" != muse ] || ON=named
 WAY=${HIO_MUSE_SEND-keys}; case $WAY in keys|paste) ;; *) WAY="" ;; esac   # not set: keys; "" after this: a refused value (an empty one too)
 
 TIMEOUT=${HIO_OSA_TIMEOUT:-30}
@@ -57,8 +61,8 @@ off() { echo "error:main-chat-off"; exit 0; }
 cmd=${1:-}; shift || true
 case $cmd in
   about)
-    if [ -n "$ON" ]; then echo "Muse by Meta (unofficial): types into and reads the user's main Muse chat (HIO_MUSE_MAIN_CHAT=yes); sends by ${WAY:-nothing (HIO_MUSE_SEND is not keys or paste)}; script time limit ${TIMEOUT}s${raised:+ ($(raised_note))}"
-    else echo "Muse by Meta (unofficial): off until HIO_MUSE_MAIN_CHAT=yes (hio would use the user's main Muse chat)"; fi ;;
+    if [ -n "$ON" ]; then echo "Muse by Meta (unofficial): types into and reads the user's main Muse chat ($([ "$ON" = named ] && echo 'named with --app muse for this call' || echo 'HIO_MUSE_MAIN_CHAT=yes')); sends by ${WAY:-nothing (HIO_MUSE_SEND is not keys or paste)}; script time limit ${TIMEOUT}s${raised:+ ($(raised_note))}"
+    else echo "Muse by Meta (unofficial): off until a request names it with --app muse, or HIO_MUSE_MAIN_CHAT=yes (hio would use the user's main Muse chat)"; fi ;;
   template) cat "$here/reply.md" ;;
   status)
     [ -n "$ON" ] || off
@@ -104,7 +108,7 @@ case $cmd in
     echo "ok macos"
     [ -z "$raised" ] || echo "ok time-limit ($(raised_note))"
     if [ -z "$ON" ]; then
-      echo "fail main-chat Muse has no conversation hio can use on its own, so hio would type into your main Muse chat and read it (it reads only its own request and the reply after it). To allow that, set HIO_MUSE_MAIN_CHAT=yes (exactly yes) in ~/.config/hio/config. Sends leave Muse where it is when its input box has the focus inside Muse; otherwise a send brings Muse to the front for about two seconds and uses the clipboard (restored afterwards)."
+      echo "fail main-chat Muse has no conversation hio can use on its own, so hio would type into your main Muse chat and read it (it reads only its own request and the reply after it). To allow that for one request, name Muse with --app muse on the command (hio ask --app muse); to allow it for every request, set HIO_MUSE_MAIN_CHAT=yes (exactly yes) in ~/.config/hio/config. Sends leave Muse where it is when its input box has the focus inside Muse; otherwise a send brings Muse to the front for about two seconds and uses the clipboard (restored afterwards)."
       exit 0
     fi
     echo "ok main-chat"
@@ -139,7 +143,7 @@ case $cmd in
         app-not-running) echo "Muse is not running, so the reply could not be read. $sent Open Muse, then wait for the reply." ;;
         no-window) echo "Muse shows no chat window, so the reply could not be read. $sent Click Muse in the Dock, then wait for the reply." ;;
         messages-not-found) echo "Muse's message list was not found, so the reply could not be read. $sent Show the main chat in Muse, then wait for the reply." ;;
-        main-chat-off) echo "HIO_MUSE_MAIN_CHAT is not yes, so the main Muse chat was not read. $sent Set it again, then wait for the reply." ;;
+        main-chat-off) echo "HIO_MUSE_MAIN_CHAT is not yes and Muse was not named with --app muse, so the main Muse chat was not read. $sent Run wait again with --app muse (or set HIO_MUSE_MAIN_CHAT=yes again), then wait for the reply." ;;
         timeout) echo "reading Muse did not finish within ${TIMEOUT}s. $sent Check that Muse responds, then wait for the reply." ;;
         *) "$0" explain "$1" ;;
       esac
@@ -149,7 +153,7 @@ case $cmd in
       busy:slow|slow) echo "Muse was still answering, or the keyboard or mouse was in use, so nothing was sent (any text hio typed was cleared). Wait a moment without typing, then run again." ;;
       busy:*|frontmost) echo "Muse was the frontmost app, so nothing was typed. Switch to another app and run again." ;;
       error:*) "$0" explain "${1#error:}" ;;
-      main-chat-off) echo "the Muse adapter is off: Muse has no conversation of its own for hio, so it would use your main Muse chat. Set HIO_MUSE_MAIN_CHAT=yes (exactly yes; other values such as 1 or true leave it off) in ~/.config/hio/config to allow that. Nothing was sent or read." ;;
+      main-chat-off) echo "the Muse adapter is off: Muse has no conversation of its own for hio, so it would use your main Muse chat. To allow that for one request, name Muse with --app muse; for every request, set HIO_MUSE_MAIN_CHAT=yes (exactly yes; other values such as 1 or true leave it off) in ~/.config/hio/config. Nothing was sent or read." ;;
       accessibility) echo "Accessibility permission is missing. Enable the app that runs this command (Terminal, iTerm, your agent app) in System Settings > Privacy & Security > Accessibility, then run again." ;;
       app-not-running) echo "Muse is not running. Open Muse and sign in, then run again (bundle id $APP_ID; change it with HIO_MUSE_APP_ID)." ;;
       no-window) echo "Muse shows no chat window. Click Muse in the Dock so its window is open, then run again." ;;

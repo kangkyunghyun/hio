@@ -39,7 +39,20 @@ for v in no 1 true YES Yes on ' yes' 'yes ' ''; do
   HIO_PICKLE_MAIN_CHAT="$v" "$a" preflight | grep -q '^fail main-chat ' || fail "preflight with HIO_PICKLE_MAIN_CHAT='$v'"; ok
 done
 [ ! -s "$tmp/calls" ] || fail "the app was touched while off: $(cat "$tmp/calls")"; ok
-"$a" about | grep -q 'off until HIO_PICKLE_MAIN_CHAT=yes' || fail "about while off"; ok
+"$a" about | grep -q 'off until a request names it with --app pickle, or HIO_PICKLE_MAIN_CHAT=yes' || fail "about while off"; ok
+# named for this call: HIO_NAMED_APP=pickle (bin/hio sets it only from --app on its command line) turns it on without the
+# setting; another app's name or any other spelling leaves it off and touches nothing
+: > "$tmp/calls"
+for v in muse duet Pickle PICKLE ' pickle' 'pickle ' 1 yes ''; do
+  [ "$(HIO_NAMED_APP="$v" "$a" status)" = error:main-chat-off ] || fail "HIO_NAMED_APP='$v' must leave it off"; ok
+  [ "$(HIO_NAMED_APP="$v" "$a" send x)" = error:main-chat-off ] || fail "send with HIO_NAMED_APP='$v'"; ok
+  HIO_NAMED_APP="$v" "$a" preflight | grep -q '^fail main-chat ' || fail "preflight with HIO_NAMED_APP='$v'"; ok
+done
+[ ! -s "$tmp/calls" ] || fail "the app was touched while not named: $(cat "$tmp/calls")"; ok
+[ "$(HIO_NAMED_APP=pickle "$a" status | head -n 1)" = ready ] || fail "HIO_NAMED_APP=pickle should turn it on"; ok
+grep -qx 'ok main-chat-allowed' <<<"$(HIO_NAMED_APP=pickle "$a" preflight)" || fail "preflight when named: $(HIO_NAMED_APP=pickle "$a" preflight)"; ok
+HIO_NAMED_APP=pickle "$a" about | grep -q 'named with --app pickle for this call' || fail "about when named"; ok
+"$a" explain error:main-chat-off | grep -q -- '--app pickle' || fail "explain main-chat-off names --app"; ok
 
 export HIO_PICKLE_MAIN_CHAT=yes
 # pickle.js output -> interface result code
@@ -152,10 +165,68 @@ grep -qx 'refresh=1' "$work/outbox/q4.read" && grep -qx 'window=shown' "$work/ou
 printf 'Fire and forget.\n' | HIO_WORKDIR="$work" HIO_CONFIG=/dev/null "$h" new q2 --app pickle >/dev/null 2>&1
 HIO_WORKDIR="$work" HIO_CONFIG=/dev/null "$h" post q2 --app pickle 2>/dev/null || fail "post failed"
 grep -q '^send ' "$tmp/calls" && ! grep -q '^read ' "$tmp/calls" || fail "post should send and not read: $(cat "$tmp/calls")"; ok
-# while off, ask stops at the setup check (exit 6) and sends nothing
+# while off and not named with --app (HIO_APP=pickle only), ask stops at the setup check (exit 6) and sends nothing
 : > "$tmp/calls"
-set +e; printf 'x\n' | HIO_PICKLE_MAIN_CHAT='' HIO_WORKDIR="$work" HIO_CONFIG=/dev/null "$h" ask q3 --app pickle >/dev/null 2>"$tmp/err"; rc=$?; set -e
+set +e; printf 'x\n' | HIO_PICKLE_MAIN_CHAT='' HIO_APP=pickle HIO_WORKDIR="$work" HIO_CONFIG=/dev/null "$h" ask q3 >/dev/null 2>"$tmp/err"; rc=$?; set -e
 [ "$rc" = 6 ] || fail "ask while off: exit $rc"; ok
-grep -q 'HIO_PICKLE_MAIN_CHAT=yes' "$tmp/err" || fail "ask while off should say how to turn it on"; ok
-! grep -q '^send ' "$tmp/calls" || fail "nothing is sent while off"; ok
+grep -q 'HIO_PICKLE_MAIN_CHAT=yes' "$tmp/err" && grep -q -- '--app pickle' "$tmp/err" || fail "ask while off should say how to turn it on"; ok
+! grep -qE '^(status|send|read) ' "$tmp/calls" || fail "nothing is sent while off: $(cat "$tmp/calls")"; ok
+
+# Naming the app with --app on the command line is the consent for that call: no setting needed
+unset HIO_PICKLE_MAIN_CHAT
+: > "$tmp/calls"
+printf 'One line.\n' | HIO_WORKDIR="$work" HIO_CONFIG=/dev/null "$h" ask n1 30 1 --app pickle >/dev/null 2>"$tmp/err" || fail "named ask failed: $(cat "$tmp/err")"
+[ -s "$work/outbox/n1.md" ] && [ -f "$work/outbox/n1.done" ] || fail "named ask result"; ok
+grep -qx 'named=yes' "$work/outbox/n1.sent" || fail "a named send is recorded: $(cat "$work/outbox/n1.sent")"; ok
+grep -q '^send ' "$tmp/calls" && grep -q '^read ' "$tmp/calls" || fail "named ask should send and read: $(cat "$tmp/calls")"; ok
+# --app=pickle counts the same
+printf 'One line.\n' | HIO_WORKDIR="$work" HIO_CONFIG=/dev/null "$h" ask n2 30 1 --app=pickle >/dev/null 2>"$tmp/err" || fail "--app=pickle ask failed: $(cat "$tmp/err")"; ok
+# a request posted with --app pickle is read by wait without --app (the record says it was named); wait on a request
+# that was not named, without the setting, stops at the setup check
+printf 'Later.\n' | HIO_WORKDIR="$work" HIO_CONFIG=/dev/null "$h" new n3 --app pickle >/dev/null 2>&1
+HIO_WORKDIR="$work" HIO_CONFIG=/dev/null "$h" post n3 --app pickle 2>/dev/null || fail "named post failed"
+HIO_WORKDIR="$work" HIO_CONFIG=/dev/null "$h" wait n3 30 1 >/dev/null 2>"$tmp/err" || fail "wait without --app after a named post: $(cat "$tmp/err")"; ok
+printf 'Later.\n' | HIO_WORKDIR="$work" HIO_CONFIG=/dev/null "$h" new n4 --app pickle >/dev/null 2>&1
+HIO_PICKLE_MAIN_CHAT=yes HIO_WORKDIR="$work" HIO_CONFIG=/dev/null "$h" post n4 2>/dev/null || true   # HIO_APP not set: goes to duet, not pickle
+[ "$(HIO_WORKDIR="$work" HIO_CONFIG=/dev/null "$h" status | grep '^n4 ')" != "n4 sent pickle" ] || fail "post without --app must not go to pickle"; ok
+HIO_PICKLE_MAIN_CHAT=yes HIO_APP=pickle HIO_WORKDIR="$work" HIO_CONFIG=/dev/null "$h" post n4 2>/dev/null || fail "post through the setting"
+! grep -q '^named=' "$work/outbox/n4.sent" || fail "a send through the setting is not recorded as named"; ok
+set +e; HIO_WORKDIR="$work" HIO_CONFIG=/dev/null "$h" wait n4 5 1 >/dev/null 2>&1; rc=$?; set -e
+[ "$rc" = 6 ] || fail "wait on a request sent through the setting, after it was turned off: exit $rc"; ok
+# HIO_NAMED_APP from the environment or the config file never opens the gate (bin/hio drops it); the old prefix neither.
+# A setup check that passed for a named call is not reused for a call that is not named.
+HIO_WORKDIR="$work" HIO_CONFIG=/dev/null "$h" check --app pickle >/dev/null 2>&1 || fail "named check"
+printf 'HIO_NAMED_APP=pickle\nHIO_APP=pickle\n' > "$tmp/named-config"
+for how in env old config; do
+  : > "$tmp/calls"
+  set +e
+  case $how in
+    env) printf 'x\n' | HIO_NAMED_APP=pickle HIO_APP=pickle HIO_WORKDIR="$work" HIO_CONFIG=/dev/null "$h" ask >/dev/null 2>"$tmp/err" ;;
+    old) printf 'x\n' | HAND_IT_OFF_NAMED_APP=pickle HIO_APP=pickle HIO_WORKDIR="$work" HIO_CONFIG=/dev/null "$h" ask >/dev/null 2>"$tmp/err" ;;
+    config) printf 'x\n' | HIO_WORKDIR="$work" HIO_CONFIG="$tmp/named-config" "$h" ask >/dev/null 2>"$tmp/err" ;;
+  esac
+  rc=$?; set -e
+  [ "$rc" = 6 ] && grep -q 'HIO_PICKLE_MAIN_CHAT=yes' "$tmp/err" || fail "HIO_NAMED_APP from $how opened the gate: exit $rc $(cat "$tmp/err")"; ok
+  ! grep -qE '^(status|send|read) ' "$tmp/calls" || fail "HIO_NAMED_APP from $how touched the app: $(cat "$tmp/calls")"; ok
+done
+# the adapter itself answers error:main-chat-off when the core gives it an empty HIO_NAMED_APP
+[ "$(HIO_NAMED_APP='' "$a" send x)" = error:main-chat-off ] || fail "empty HIO_NAMED_APP"; ok
+# the setting still works on its own, without --app, and is not recorded as named
+printf 'One line.\n' | HIO_PICKLE_MAIN_CHAT=yes HIO_APP=pickle HIO_WORKDIR="$work" HIO_CONFIG=/dev/null "$h" ask n5 30 1 >/dev/null 2>"$tmp/err" || fail "ask through the setting: $(cat "$tmp/err")"
+! grep -q '^named=' "$work/outbox/n5.sent" || fail "n5 recorded as named"; ok
+# no app named and no HIO_APP: Duet, as before
+out=$(env -u HIO_APP HIO_WORKDIR="$work" HIO_CONFIG=/dev/null "$h" check 2>&1 || true)
+grep -q 'app: duet' <<<"$(head -n 1 <<<"$out")" || fail "no app named should be duet: $(head -n 1 <<<"$out")"; ok
+# named but App not running: the same setup step as through the setting; nothing is started, opened, or sent
+osa "preflight) printf 'ok installed\nfail running\n' ;; *) echo unexpected ;;"
+for how in named setting; do
+  : > "$tmp/calls"
+  set +e
+  if [ "$how" = named ]; then printf 'x\n' | HIO_WORKDIR="$tmp/work-nr" HIO_CONFIG=/dev/null "$h" ask --app pickle >/dev/null 2>"$tmp/err-$how"
+  else printf 'x\n' | HIO_PICKLE_MAIN_CHAT=yes HIO_WORKDIR="$tmp/work-nr" HIO_CONFIG=/dev/null "$h" ask --app pickle >/dev/null 2>"$tmp/err-$how"; fi
+  rc=$?; set -e
+  [ "$rc" = 6 ] && grep -q 'Open Pickle and sign in. hio never starts it for you.' "$tmp/err-$how" || fail "not running ($how): exit $rc $(cat "$tmp/err-$how")"; ok
+  [ "$(cat "$tmp/calls")" = "preflight com.pickle.desktop" ] || fail "only the setup check may run ($how): $(cat "$tmp/calls")"; ok
+done
+diff "$tmp/err-named" "$tmp/err-setting" >/dev/null || fail "the not-running message differs: $(cat "$tmp/err-named" "$tmp/err-setting")"; ok
 echo "pickle adapter: all $pass checks passed"
