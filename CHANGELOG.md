@@ -6,6 +6,8 @@ When you change README.md, change README.ko.md in the same commit (see AGENTS.md
 
 ## Unreleased
 
+## 0.3.2 (2026-12-13)
+
 ### Changed
 
 - Muse: sends no longer bring Muse to the front when its input box has the focus inside Muse. The whole request goes to Muse's process as one keyboard event carrying the text, the box is read back, and Return follows the same way only if the box holds exactly the request and Muse is still not frontmost; the pointer and the clipboard are not used. Before each key, the caret Muse's page reports must be in the input box, else no key is sent. If the caret is not there (for example at the first send after Muse starts), the text does not land, only its start lands (deleted first), or the key way cannot be used (another text field or a sheet; a request with quotes, `--`, or two spaces in a row, which Muse may change as they are typed; a request starting with a line break; a very long request), the same send takes the earlier paste way. Text in the box is deleted only if it is exactly what hio typed or its start; anything else stays, and nothing is sent. The key events use an event field macOS does not document (the window number), so a macOS or Muse update may stop the key way; sends then paste.
