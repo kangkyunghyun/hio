@@ -4,7 +4,7 @@
     "name": "kangkyunghyun"
   },
   "metadata": {
-    "description": "Unofficial. Hand tasks from your coding agent to personal agent apps on macOS (Claude Duet now, more later)."
+    "description": "Unofficial. Hand tasks from your coding agent to personal agent apps on macOS. Includes the hio command and skill for Claude Code and Codex."
   },
   "plugins": [
     {

@@ -11,7 +11,7 @@ macOS only.
 
 ## Find the command
 
-Use `hio` if it is on PATH (`command -v hio`). Otherwise try `~/.hio/bin/hio` (the README's install folder), then `~/.hand-it-off/bin/hio` (a clone made under the old name, hand-it-off). The old command name `hand-it-off` still works and runs `hio`, but use `hio`. Otherwise find this skill folder's real location first, because skill folders are often symlinks: `cd -P <this skill folder> && pwd`. Then use `bin/hio` two folders above that real location (this works for a clone and for a Claude Code plugin). If none exists, tell the user to install it: https://github.com/kangkyunghyun/hio#quick-start. A skill added with `npx skills` holds only this file, not the command.
+Use `hio` if it is on PATH (`command -v hio`). Otherwise try `~/.hio/bin/hio` (the checkout install folder), then `~/.hand-it-off/bin/hio` (a clone made under the old name, hand-it-off). The old command name `hand-it-off` still works and runs `hio`, but use `hio`. Otherwise find this skill folder's real location first, because skill folders are often symlinks: `cd -P <this skill folder> && pwd`. Then use `bin/hio` two folders above that real location. This works from a checkout and from the Claude Code or Codex plugin cache, which includes the command beside the skill. If none exists, tell the user to install it: https://github.com/kangkyunghyun/hio#quick-start. A skill added with `npx skills` holds only this file, not the command.
 
 | App | `--app` | Status |
 |---|---|---|
