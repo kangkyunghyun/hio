@@ -169,17 +169,58 @@ eq(S.caretInBox({ text: '', bounds: [105, 115, 2, 0] }, BOX), false, 'empty boun
 eq(S.caretInBox({ text: '', bounds: [NaN, 115, 2, 18] }, BOX), false, 'bad bounds');
 eq(S.caretInBox(null, BOX), false, 'no selection: the page has no focus');
 eq(S.caretInBox({ text: '', bounds: [105, 115, 2, 18] }, null), false, 'box frame unknown');
-eq(S.caretInText({ text: '', bounds: [105, 115, 2, 18] }, BOX), true, 'caret in a short text');
-eq(S.caretInText({ text: '', bounds: [105, 600, 2, 24] }, BOX), true, 'caret of a scrolled long text, reported below the box');
-eq(S.caretInText({ text: '', bounds: [105, 20, 2, 18] }, BOX), false, 'caret above the box (in a message)');
-eq(S.caretInText({ text: '', bounds: [50, 600, 2, 18] }, BOX), false, 'caret left of the box');
-eq(S.caretInText({ text: 'x', bounds: [105, 115, 2, 18] }, BOX), false, 'text selected: not a caret');
-eq(S.caretInText(null, BOX), false, 'no selection');
-eq(S.caretInBox({ text: '', bounds: [105, 600, 2, 24] }, BOX), false, 'below the box is no proof while the box is empty');
-eq(S.selectionInBox({ text: 'abc', bounds: [105, 60, 500, 80] }, BOX), true, 'selection reaching into the box');
-eq(S.selectionInBox({ text: 'abc', bounds: [105, 10, 300, 18] }, BOX), false, 'selection in a message');
-eq(S.selectionInBox({ text: null, bounds: [105, 105, 300, 18] }, BOX), false, 'selection text unknown');
-eq(S.selectionInBox({ text: 'abc', bounds: null }, BOX), false, 'selection without bounds');
+eq(S.caretInBox({ text: '', bounds: [105, 600, 2, 24] }, BOX), false, 'below the box is no proof by itself');
+// the exception for a caret reported below the box: bottomMost, inside the web area, not lower than textBottom
+const WEB = [0, 0, 800, 400];
+const CTX = { bottomMost: true, web: WEB, textBottom: 380 };
+const caret = (y, x) => ({ text: '', bounds: [x === undefined ? 105 : x, y, 2, 18] });
+eq(S.caretOk(caret(115), BOX, null), true, 'caret inside the frame: no facts needed');
+eq(S.caretOk(caret(200), BOX, null), false, 'caret below the box, no facts: rejected');
+eq(S.caretOk(caret(200), BOX, CTX), true, 'caret below the box, nothing below it, inside the page, within the text height');
+eq(S.caretOk(caret(200), BOX, Object.assign({}, CTX, { bottomMost: false })), false, 'caret below the box with content below it (a message): rejected');
+eq(S.caretOk(caret(200), BOX, Object.assign({}, CTX, { bottomMost: undefined })), false, 'caret below the box, content below unknown: rejected');
+eq(S.caretOk(caret(500), BOX, CTX), false, 'caret below the box and outside the web area: rejected');
+eq(S.caretOk(caret(390), BOX, Object.assign({}, CTX, { textBottom: 300 })), false, 'caret lower than hio text can reach: rejected');
+eq(S.caretOk(caret(200), BOX, Object.assign({}, CTX, { textBottom: null })), false, 'text height unknown: rejected');
+eq(S.caretOk(caret(200), BOX, Object.assign({}, CTX, { web: null })), false, 'web area unknown: rejected');
+eq(S.caretOk(caret(200, 50), BOX, CTX), false, 'caret below and left of the box: rejected');
+eq(S.caretOk(caret(200, 702), BOX, CTX), false, 'caret below and right of the box: rejected');
+eq(S.caretOk(caret(20), BOX, CTX), false, 'caret above the box (in a message): rejected');
+eq(S.caretOk({ text: 'x', bounds: [105, 200, 2, 18] }, BOX, CTX), false, 'text selected below: not a caret');
+eq(S.caretOk(null, BOX, CTX), false, 'no selection');
+// selections: the start inside the frame, the end inside it or, with the facts, below it within the text height
+const sel = (b, t) => ({ text: t === undefined ? 'abc' : t, bounds: b });
+eq(S.selectionOk(sel([105, 105, 500, 40]), BOX, null), true, 'selection inside the box');
+eq(S.selectionOk(sel([105, 105, 500, 260]), BOX, CTX), true, 'selection starting in the box, running below it within the text height, nothing below');
+eq(S.selectionOk(sel([105, 105, 500, 260]), BOX, null), false, 'selection running below the box without facts: rejected');
+eq(S.selectionOk(sel([105, 105, 500, 260]), BOX, Object.assign({}, CTX, { bottomMost: false })), false, 'selection running below the box with a message below: rejected');
+eq(S.selectionOk(sel([105, 105, 500, 300]), BOX, CTX), false, 'selection running lower than hio text can reach: rejected');
+eq(S.selectionOk(sel([105, 200, 300, 18]), BOX, CTX), false, 'selection below the box (its start is below): rejected');
+eq(S.selectionOk(sel([105, 60, 500, 80]), BOX, CTX), false, 'selection in a message reaching into the box (start above it): rejected');
+eq(S.selectionOk(sel([105, 90, 500, 30]), BOX, CTX), false, 'selection that only touches the top of the box: rejected');
+eq(S.selectionOk(sel([50, 105, 300, 20]), BOX, CTX), false, 'selection starting left of the box: rejected');
+eq(S.selectionOk(sel([105, 105, 700, 20]), BOX, CTX), false, 'selection wider than the box: rejected');
+eq(S.selectionOk(sel([105, 10, 300, 18]), BOX, CTX), false, 'selection in a message');
+eq(S.selectionOk(sel([105, 105, 300, 18], null), BOX, CTX), false, 'selection text unknown');
+eq(S.selectionOk(sel([105, 105, 300, 18], ''), BOX, CTX), false, 'a caret is not a selection');
+eq(S.selectionOk(sel(null), BOX, CTX), false, 'selection without bounds');
+// bottomMost: what lies lower than the box in its column
+const EMPTY = { role: 'AXGroup', subrole: 'AXEmptyGroup', kids: 0, frame: [100, 140, 600, 40] };
+const SIDEBAR = { role: 'AXGroup', subrole: '', kids: 13, frame: [0, 0, 90, 400] };
+const MESSAGE = { role: 'AXGroup', subrole: '', kids: 3, frame: [100, 160, 600, 80] };
+eq(S.bottomMost([], BOX), true, 'nothing below the box');
+eq(S.bottomMost([EMPTY, SIDEBAR], BOX), true, 'an empty spacer under the box and the sidebar beside it');
+eq(S.bottomMost([EMPTY, MESSAGE], BOX), false, 'a message below the box');
+eq(S.bottomMost([{ role: 'AXGroup', subrole: 'AXEmptyGroup', kids: 2, frame: [100, 140, 600, 40] }], BOX), false, 'a group with children below the box');
+eq(S.bottomMost([{ role: 'AXButton', subrole: '', kids: 0, frame: [650, 160, 30, 30] }], BOX), false, 'a button below the box');
+eq(S.bottomMost([{ role: 'AXGroup', subrole: '', kids: 1, frame: [690, 160, 300, 30] }], BOX), false, 'partly in the column');
+eq(S.bottomMost(null, BOX), false, 'below unknown');
+eq(S.bottomMost([{ role: 'AXGroup', frame: null }], BOX), false, 'an element without a frame');
+const tb = S.textBottom(BOX, 'a\nb\nc', 24);
+eq(tb > BOX[1] + BOX[3] && tb < 1000, true, 'text height bound for 3 short lines');
+eq(S.textBottom(BOX, 'x'.repeat(1625), 24) < S.textBottom(BOX, 'x'.repeat(3250), 24), true, 'longer text, lower bound');
+eq(S.textBottom(BOX, '', 24), null, 'no text: no bound');
+eq(S.textBottom(BOX, 'x', 0), null, 'no line height: no bound');
 eq(S.deleteDecision('[hio request a-1]\nbody', '[hio request a-1]\nbody'), 'delete', 'exactly hio text');
 eq(S.deleteDecision('[hio request a-1]\nbo', '[hio request a-1]\nbody'), 'delete', 'the start of hio text');
 eq(S.deleteDecision('[hio request a-1]\nbody!', '[hio request a-1]\nbody'), 'keep', 'more than hio typed');
@@ -199,7 +240,9 @@ eq(S.keysBlocked({ box: 'empty', message: "[hio request a-1]\nwhat's this", wind
 // ---- the key path against a fake Muse ----
 // focus: 'box' (the caret is in the input box), 'none' (the page has no focus), 'log' (text selected in a message,
 // which carries SECRET and must never be deleted, typed into, or show up in a result)
-const fm0 = (f) => f.text !== '';   // the fake box scrolls once it holds text (option scrolled)
+// option scrolled: once the fake box holds text, its selection is reported running far below the box and the page,
+// as Muse reports a scrolled long text (the caret at the end is still reported inside the box)
+const fm0 = (f) => f.text !== '';
 function fakeMuse(o) {
   o = o || {};
   const f = { t: 0, text: o.text || '', a: 0, b: 0, focus: o.focus || 'box', keys: [], sent: [], marks: [], pending: [],
@@ -218,9 +261,12 @@ function fakeMuse(o) {
       if (f.focus === 'none') return null;
       if (f.focus === 'log') return { text: 'SECRET message text', bounds: [105, 10, 300, 18] };
       if (o.caretOutside) return { text: '', bounds: [105, 10, 2, 18] };
-      if (o.scrolled && fm0(f)) return f.a === f.b ? { text: '', bounds: [105, 600, 2, 24] } : { text: f.text.slice(f.a, f.b), bounds: [105, 115, 500, 510] };
-      return f.a === f.b ? { text: '', bounds: [105, 115, 2, 18] } : { text: f.text.slice(f.a, f.b), bounds: [105, 60, 500, 80] };
+      if (o.tooTall && fm0(f) && f.a !== f.b) return { text: f.text.slice(f.a, f.b), bounds: [105, 105, 500, 5000] };
+      if (o.scrolled && fm0(f)) return f.a === f.b ? { text: '', bounds: [105, 125, 2, 24] } : { text: f.text.slice(f.a, f.b), bounds: [105, 105, 500, 400] };
+      return f.a === f.b ? { text: '', bounds: [105, 115, 2, 18] } : { text: f.text.slice(f.a, f.b), bounds: [105, 105, 500, 40] };
     },
+    webFrame: () => [0, 0, 800, 170],
+    below: () => (o.belowContent ? [{ role: 'AXGroup', subrole: '', kids: 3, frame: [100, 160, 600, 80] }] : [{ role: 'AXGroup', subrole: 'AXEmptyGroup', kids: 0, frame: [100, 140, 600, 30] }]),
     frontmost: () => f.front,
     type: (x) => { f.keys.push('type'); if (o.lost) return; const arrived = o.partial ? f.change(x).slice(0, o.partial) : f.change(x); f.pending.push({ at: f.t + (o.late || 0), text: arrived }); tick(); },
     selectToStart: () => { f.keys.push('select'); if (f.focus === 'box') f.a = 0; },
@@ -247,6 +293,11 @@ fm = fakeMuse({ scrolled: true }); r = run(fm);
 eq(r.result, 'sent', 'long text scrolled in the box: sent'); eq(fm.sent[0], MSG, 'scrolled: exactly the request');
 fm = fakeMuse({ scrolled: true, change: (x) => x.slice(0, 30) }); r = run(fm);
 eq(r.switched, 'not-exact', 'scrolled, start only: deleted'); eq(fm.text, '', 'scrolled start deleted');
+fm = fakeMuse({ tooTall: true }); r = run(fm);
+eq(r.result, 'error:keys-focus-lost', 'a selection lower than hio text can reach: not proven'); eq(fm.keys.indexOf('backspace'), -1, 'too tall: nothing deleted');
+fm = fakeMuse({ scrolled: true, belowContent: true }); r = run(fm);
+eq(r.result, 'error:keys-focus-lost', 'scrolled with a message below the box: the selection is not proven');
+eq(fm.keys.join(','), 'type,select', 'scrolled with a message below: no key after the failed proof (no Backspace, no Return)');
 fm = fakeMuse({ focus: 'none' }); r = run(fm);
 eq(r.switched, 'focus-not-proven', 'no focus in the page: switch'); eq(fm.keys.length, 0, 'no focus: not one key sent');
 fm = fakeMuse({ focus: 'log' }); r = run(fm);

@@ -118,7 +118,7 @@ var MuseSendRules = (function () {
   // gateKeys(s): the last check before Return on the key path, with nothing else in between.
   //   s.content    the box was read back and matches the message; s.frontmost Muse is the frontmost app (it must
   //                not be: the user may be typing in it); s.box the box's state; s.elapsed, s.limit, s.spare as in gate
-  //   s.caret      the caret is proven inside the input box right now (caretInBox)
+  //   s.caret      the caret is proven in the input box right now (caretOk)
   // -> 'press', or why not: 'input-not-exact', 'focus-lost', 'frontmost', 'input-changed', 'slow'
   function gateKeys(s) {
     if (s.content !== true) return 'input-not-exact';
@@ -132,30 +132,65 @@ var MuseSendRules = (function () {
   // ---- proof that keys land in the input box ----
   // The box's text field is not in the accessibility tree, but the page's selection is (the web area's
   // AXSelectedTextMarkerRange, its text and its bounds). Before every key hio sends to the background Muse:
-  // - caretInBox(sel, box): while the box is empty (before typing): the selection is a caret (no text selected)
-  //   whose bounds lie inside the input box's frame. No selection (the page has no focus) or a selection elsewhere
-  //   (in a message, for example) is no proof.
-  // - caretInText(sel, box): while the box shows text (before selecting, before Return): a caret within the box's
-  //   width and not above its top. A long text scrolls inside the box, and the page then reports the caret where it
-  //   would be without the scrolling, below the box (measured: 464 px below its bottom), so there is no lower limit.
-  // - selectionInBox(sel, box): right after selecting to the start, before reading or deleting: the selection's
-  //   bounds overlap the box (a long text may be scrolled, so they need not lie inside).
+  // - caretOk(sel, box, ctx): before typing, before selecting, and right before Return: the selection is a caret (no
+  //   text selected) whose bounds lie inside the input box's frame (caretInBox). One exception, for a caret reported
+  //   below the box (the page reports a scrolled text's positions as if unscrolled): only if nothing but empty
+  //   groups lies below the box in its column (bottomMost), the caret lies inside the web area, and it is no lower
+  //   than the box's top plus the most height hio's text can take (textBottom). Without those facts: inside the
+  //   frame only. No selection (the page has no focus) or a selection elsewhere (in a message) is no proof.
+  // - selectionOk(sel, box, ctx): right after selecting from a proven caret to the start, before reading or
+  //   deleting: the selection's start (the top left of its bounds) lies inside the box's frame, it is no wider than
+  //   the box, and its end lies inside the frame too, or, as for the caret, below it only with bottomMost and no
+  //   lower than textBottom. The end of the selection is the caret proven just before; its bounds run below the
+  //   window when hio's text is scrolled inside the box (measured: 1,625 characters reached 464 px below it).
   // sel: {text: <selected text or null>, bounds: [x, y, w, h] or null}; box: [x, y, w, h]
+  // ctx: {bottomMost: bool, web: [x, y, w, h] or null, textBottom: <y> or null} (null: no exception)
   function finiteRect(r) { return Array.isArray(r) && r.length === 4 && r.every(function (v) { return typeof v === 'number' && isFinite(v); }); }
+  var T = 1;   // px of tolerance at the frame's edges
   function caretInBox(sel, box) {
     if (!sel || sel.text !== '' || !finiteRect(sel.bounds) || !finiteRect(box)) return false;
-    var b = sel.bounds, t = 1;
-    return b[2] >= 0 && b[3] > 0 && b[0] >= box[0] - t && b[1] >= box[1] - t && b[0] + b[2] <= box[0] + box[2] + t && b[1] + b[3] <= box[1] + box[3] + t;
-  }
-  function caretInText(sel, box) {
-    if (!sel || sel.text !== '' || !finiteRect(sel.bounds) || !finiteRect(box)) return false;
-    var b = sel.bounds, t = 1;
-    return b[2] >= 0 && b[3] > 0 && b[0] >= box[0] - t && b[0] + b[2] <= box[0] + box[2] + t && b[1] >= box[1] - t;
-  }
-  function selectionInBox(sel, box) {
-    if (!sel || typeof sel.text !== 'string' || !finiteRect(sel.bounds) || !finiteRect(box)) return false;
     var b = sel.bounds;
-    return b[3] > 0 && b[0] < box[0] + box[2] && b[0] + b[2] > box[0] && b[1] < box[1] + box[3] && b[1] + b[3] > box[1];
+    return b[2] >= 0 && b[3] > 0 && b[0] >= box[0] - T && b[1] >= box[1] - T && b[0] + b[2] <= box[0] + box[2] + T && b[1] + b[3] <= box[1] + box[3] + T;
+  }
+  function exceptionUsable(ctx) { return !!ctx && ctx.bottomMost === true && finiteRect(ctx.web) && typeof ctx.textBottom === 'number' && isFinite(ctx.textBottom); }
+  function caretOk(sel, box, ctx) {
+    if (caretInBox(sel, box)) return true;
+    if (!exceptionUsable(ctx) || !sel || sel.text !== '' || !finiteRect(sel.bounds) || !finiteRect(box)) return false;
+    var b = sel.bounds, w = ctx.web;
+    var inColumn = b[0] >= box[0] - T && b[0] + b[2] <= box[0] + box[2] + T && b[1] >= box[1] - T;
+    var inWeb = b[0] >= w[0] - T && b[1] >= w[1] - T && b[0] + b[2] <= w[0] + w[2] + T && b[1] + b[3] <= w[1] + w[3] + T;
+    return b[3] > 0 && inColumn && inWeb && b[1] + b[3] <= ctx.textBottom;
+  }
+  function selectionOk(sel, box, ctx) {
+    if (!sel || typeof sel.text !== 'string' || sel.text === '' || !finiteRect(sel.bounds) || !finiteRect(box)) return false;
+    var b = sel.bounds, bottom = b[1] + b[3];
+    var start = b[0] >= box[0] - T && b[0] <= box[0] + box[2] + T && b[1] >= box[1] - T && b[1] <= box[1] + box[3] + T;
+    if (!start || b[3] <= 0 || b[0] + b[2] > box[0] + box[2] + T) return false;
+    if (bottom <= box[1] + box[3] + T) return true;
+    return exceptionUsable(ctx) && bottom <= ctx.textBottom;
+  }
+  // bottomMost(below, box): nothing lies below the box in its column but empty groups. below: what the page shows
+  // whose bottom is lower than the box's, other than the box and what contains it: [{role, subrole, kids, frame}]
+  // (a message scrolled below the box counts; the sidebar beside it does not)
+  function bottomMost(below, box) {
+    if (!Array.isArray(below) || !finiteRect(box)) return false;
+    for (var i = 0; i < below.length; i++) {
+      var e = below[i], f = e && e.frame;
+      if (!finiteRect(f)) return false;
+      if (f[0] + f[2] <= box[0] + T || f[0] >= box[0] + box[2] - T) continue;   // beside the box's column
+      if (e.role === 'AXGroup' && e.subrole === 'AXEmptyGroup' && e.kids === 0) continue;   // an empty spacer
+      return false;
+    }
+    return true;
+  }
+  // textBottom(box, text, lineHeight): the lowest y hio's text can reach in the box, an upper bound: every line
+  // break starts a line, and a line holds at least one character per 32 px of the box's width (wide characters
+  // are about 16 to 20 px); each line is lineHeight * 1.5 high, plus the box's own height for its padding.
+  function textBottom(box, text, lineHeight) {
+    if (!finiteRect(box) || typeof text !== 'string' || text === '' || !(lineHeight > 0)) return null;
+    var breaks = (text.match(/\n/g) || []).length, perLine = Math.max(1, Math.floor(box[2] / 32));
+    var lines = breaks + 1 + Math.ceil(text.length / perLine);
+    return box[1] + box[3] + lines * lineHeight * 1.5;
   }
   // deleteDecision(value, typed): delete what the box holds only if it is exactly what hio typed, or the start of it
   // (the box was empty before hio typed). Anything else may be the user's: 'keep'. 'empty': nothing to delete.
@@ -167,40 +202,52 @@ var MuseSendRules = (function () {
 
   // ---- the key path, on an io object (muse.js gives the app; tests/muse-send.js gives a fake) ----
   // io.box() 'empty'|'text'|'working'|'unknown'; io.boxFrame() [x,y,w,h] or null; io.selection() {text, bounds} or
-  // null; io.frontmost(); io.type(text); io.selectToStart() (Shift+Cmd+Up); io.toEnd() (Cmd+Down); io.backspace();
-  // io.pressReturn(); io.sleep(seconds); io.now() (seconds); io.mark(text) (the press marker file)
+  // null; io.webFrame() the web area's [x,y,w,h] or null; io.below() what lies lower than the box (see bottomMost)
+  // or null; io.frontmost(); io.type(text); io.selectToStart() (Shift+Cmd+Up); io.toEnd() (Cmd+Down);
+  // io.backspace(); io.pressReturn(); io.sleep(seconds); io.now() (seconds); io.mark(text) (the press marker file)
   function waitOn(io, fn, seconds) {
     var end = io.now() + seconds;
     while (io.now() < end) { if (fn()) return true; io.sleep(0.05); }
     return fn();
   }
-  // the strict proof while the box is empty, the one that allows for scrolling while it shows text
-  function caretProven(io) {
-    var b = io.box();
-    if (b === 'empty') return caretInBox(io.selection(), io.boxFrame());
-    if (b === 'text') return caretInText(io.selection(), io.boxFrame());
-    return false;
+  // the facts for the exception, for hio's text (null text: no exception, inside the frame only)
+  function proofCtx(io, text, sel) {
+    var box = io.boxFrame();
+    if (typeof text !== 'string' || text === '') return null;
+    var lh = sel && finiteRect(sel.bounds) && sel.bounds[3] > 0 ? Math.max(sel.bounds[3], 16) : 24;
+    return { bottomMost: bottomMost(io.below(), box), web: io.webFrame(), textBottom: textBottom(box, text, lh) };
   }
-  // readBack(io): the box's text, read through the selection: select from the caret (at the end) to the start, read,
-  // move the caret back to the end. -> {proven: false} (no key sent after the failed proof) or {proven: true, text}
-  function readBack(io) {
-    if (!caretProven(io)) return { proven: false };
+  // caretProven(io, text): the caret is in the box (text: hio's text in the box, for the exception; null before typing)
+  function caretProven(io, text) {
+    var sel = io.selection(), box = io.boxFrame();
+    if (caretInBox(sel, box)) return true;
+    return caretOk(sel, box, proofCtx(io, text, sel));
+  }
+  // readBack(io, text, focus): the box's text, read through the selection: select from the caret (at the end) to the
+  // start, read, move the caret back to the end. focus: on the paste way, a function telling that Muse is in front
+  // with the accessibility focus in the box, which is the proof there (the caret's reported place is not, after a
+  // paste). -> {proven: false} (no key sent after the failed proof) or {proven: true, text}
+  function readBack(io, text, focus) {
+    var ok = focus ? focus() : caretProven(io, text);
+    if (!ok) return { proven: false };
     io.selectToStart(); io.sleep(0.15);
     var sel = io.selection();
-    if (!selectionInBox(sel, io.boxFrame())) return { proven: false };
+    ok = focus ? focus() && !!sel && typeof sel.text === 'string' && sel.text !== '' : selectionOk(sel, io.boxFrame(), proofCtx(io, text, null));
+    if (!ok) return { proven: false };
     io.toEnd(); io.sleep(0.1);
     return { proven: true, text: sel.text };
   }
-  // clearOwn(io, typed): delete hio's own text from the box: select from the caret to the start, and only if the
-  // selection is in the box and is exactly hio's text or its start, Backspace (which deletes just that selection).
+  // clearOwn(io, typed): delete hio's own text from the box: select from the proven caret to the start, and only if
+  // the selection passes selectionOk and is exactly hio's text or its start, Backspace (which deletes just that
+  // selection).
   // -> 'cleared' (the box is empty), 'not-proven' (no key past the failed proof), 'not-hio-text' (nothing deleted),
   //    'not-cleared' (deleted, but the box does not show empty)
   function clearOwn(io, typed) {
     if (io.box() === 'empty') return 'cleared';
-    if (!caretProven(io)) return 'not-proven';
+    if (!caretProven(io, typed)) return 'not-proven';
     io.selectToStart(); io.sleep(0.15);
     var sel = io.selection();
-    if (!selectionInBox(sel, io.boxFrame())) return 'not-proven';
+    if (!selectionOk(sel, io.boxFrame(), proofCtx(io, typed, null))) return 'not-proven';
     if (deleteDecision(sel.text, typed) !== 'delete') { io.toEnd(); return 'not-hio-text'; }
     io.backspace();
     return waitOn(io, function () { return io.box() === 'empty'; }, 1) ? 'cleared' : 'not-cleared';
@@ -215,7 +262,7 @@ var MuseSendRules = (function () {
   // -> {switched: <reason>} to go on with paste (no key reached the box, or hio's text was deleted again), or
   //    {result, pressed, fields} as the answer
   function keysSend(io, k) {
-    if (!caretProven(io)) return { switched: 'focus-not-proven' };   // no key sent
+    if (!caretProven(io, null)) return { switched: 'focus-not-proven' };   // inside the frame only; no key sent
     var t0 = io.now();
     io.type(k.msg);
     if (!waitOn(io, function () { return io.box() === 'text'; }, 1.5)) io.sleep(0.5);   // 0.5 s more for a late one
@@ -223,7 +270,7 @@ var MuseSendRules = (function () {
     if (step === 'no-text') return { switched: 'no-text' };
     if (step !== 'verify') return { result: 'error:keys-unclear', pressed: false, fields: [] };
     var fields = ['type-ms=' + Math.round((io.now() - t0) * 1000)];
-    var rb = readBack(io);
+    var rb = readBack(io, k.msg);
     if (!rb.proven) return { result: 'error:keys-focus-lost', pressed: false, fields: fields };
     if (!contentMatches(rb.text, k.msg)) {
       var c0 = clearOwn(io, k.msg);
@@ -231,7 +278,7 @@ var MuseSendRules = (function () {
     }
     // The press marker goes first, so that nothing but the last check stands between that check and Return.
     io.mark('pressing');
-    var g = gateKeys({ content: true, caret: caretProven(io), frontmost: io.frontmost(), box: io.box(),
+    var g = gateKeys({ content: true, caret: caretProven(io, k.msg), frontmost: io.frontmost(), box: io.box(),
       elapsed: io.now() - k.started, limit: k.limit, spare: k.spare });
     if (g === 'press' && !k.dry) {
       io.pressReturn();
@@ -309,7 +356,8 @@ var MuseSendRules = (function () {
   return { gate: gate, usableBoard: usableBoard, pasteAllowed: pasteAllowed, restoreAction: restoreAction, finish: finish,
     KEYS_MAX: KEYS_MAX, startsWithControl: startsWithControl, keysBlocked: keysBlocked, typedStep: typedStep,
     requestLines: requestLines, requestLineOf: requestLineOf, contentMatches: contentMatches, pasteMatches: pasteMatches,
-    mayChange: mayChange, caretInBox: caretInBox, caretInText: caretInText, selectionInBox: selectionInBox, deleteDecision: deleteDecision,
+    mayChange: mayChange, caretInBox: caretInBox, caretOk: caretOk, selectionOk: selectionOk, bottomMost: bottomMost,
+    textBottom: textBottom, deleteDecision: deleteDecision,
     readBack: readBack, clearOwn: clearOwn, keptCode: keptCode, keysSend: keysSend, afterSwitchWait: afterSwitchWait, clearedStep: clearedStep, gateKeys: gateKeys,
     messagesField: messagesField };
 })();

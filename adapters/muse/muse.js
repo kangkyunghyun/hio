@@ -16,7 +16,9 @@
 //   carrying the text (CGEventPostToPid; nothing reaches the app in front, the pointer and the clipboard are not
 //   used). It lands only if the box already has the focus inside Muse's page. Before each key, the page's selection
 //   proves where it lands: a caret whose bounds lie inside the box (before typing, selecting, and Return), or a
-//   selection in the box (before Backspace); without that proof no key is sent. The box is then read back through
+//   selection that starts inside it (before reading and Backspace); below the box only when nothing but empty
+//   groups lies below it and within the height hio's text can take (send-rules.js caretOk, selectionOk). Without
+//   that proof no key is sent. The box is then read back through
 //   the selection (select to the start, read, move to the end) and Return is pressed only if it holds exactly this
 //   request and Muse is still not in front. Text is deleted only if it is exactly what hio typed, or its start;
 //   anything else is left alone and nothing is sent. If the key path cannot be used, nothing landed, or what landed
@@ -315,6 +317,34 @@ function museIo(app, wid, win, mark) {
       if ($.AXUIElementCopyParameterizedAttributeValue(web, $('AXBoundsForTextMarkerRange'), sel, r) === 0) b = rectOf(ObjC.castRefToObject(r[0]));
       return { text: stringOfRange(web, sel), bounds: b };
     },
+    webFrame: function () {
+      if (!web) return null;
+      var f = [num(web, 'AXPosition', 'x'), num(web, 'AXPosition', 'y'), num(web, 'AXSize', 'w'), num(web, 'AXSize', 'h')];
+      return f.some(function (v) { return v === null; }) ? null : f;
+    },
+    // what the page shows lower than the box, other than the box and what contains it: role, subrole, child count,
+    // and frame only (no text). Messages count as the log's children, without looking inside them.
+    below: function () {
+      var c = one(); if (!web || !c) return null;
+      var bf = [num(c, 'AXPosition', 'x'), num(c, 'AXPosition', 'y'), num(c, 'AXSize', 'w'), num(c, 'AXSize', 'h')];
+      if (bf.some(function (v) { return v === null; })) return null;
+      var out = [], n = 0, over = false;
+      (function walk(e, d, inLog) {
+        if (over) return;
+        if (d > 30 || ++n > 5000) { over = true; return; }
+        if (isComposer(e)) return;
+        var f = [num(e, 'AXPosition', 'x'), num(e, 'AXPosition', 'y'), num(e, 'AXSize', 'w'), num(e, 'AXSize', 'h')];
+        var kids = arr(e, 'AXChildren');
+        if (e !== web && f.every(function (v) { return v !== null; }) && f[3] > 0 && f[1] + f[3] > bf[1] + bf[3] + 1) {
+          var contains = f[0] <= bf[0] && f[1] <= bf[1] && f[0] + f[2] >= bf[0] + bf[2] && f[1] + f[3] >= bf[1] + bf[3];
+          if (!contains) out.push({ role: str(e, 'AXRole'), subrole: str(e, 'AXSubrole'), kids: kids.length, frame: f });
+        }
+        if (inLog) return;
+        var log = str(e, 'AXSubrole') === 'AXApplicationLog';
+        kids.forEach(function (k) { walk(k, d + 1, log); });
+      })(web, 0, false);
+      return over ? null : out;   // too much to look at: no exception
+    },
     frontmost: function () { return bool(app.ax, 'AXFrontmost'); },
     type: function (t) { pidKey(app.pid, wid, 0, t, 0); },
     selectToStart: function () { keySelectToStart(app.pid, wid); },
@@ -463,7 +493,7 @@ function send(id, file, mark, limit, dry, dir, way) {
       writeFile(mark, 'pressing');
       // read the box back right before Return: this request line exactly once and no other (a late copy of text
       // typed on the key path would make two); the box showing text is not enough
-      var rb = focusedComposer() ? S.readBack(io) : { proven: false };
+      var rb = S.readBack(io, msg, focusedComposer);   // the proof here: Muse in front, accessibility focus in the box
       var content = rb.proven === true && S.pasteMatches(rb.text, msg);
       lastEvent = now();   // the read's own keys are not the user's
       var f = attr(app.ax, 'AXFocusedUIElement'), inBox = !!f && isComposer(f);
