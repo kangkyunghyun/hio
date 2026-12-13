@@ -1,9 +1,9 @@
 [hio request {{TAG}}]
 Please handle the one request below. It came from a tool on my computer, which reads your reply from this chat.
 
---- request ---
+=== request ===
 {{BODY}}
---- end of request ---
+=== end of request ===
 
 How to reply:
 1. Do not post, publish, share, or send anything to any account, app, or person, and do not change any setting or connection. Reading public web pages is fine. If the request needs any of that, reply with the failure form in step 7 instead.

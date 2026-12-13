@@ -3,6 +3,10 @@
 # Muse has no conversation hio could use on its own, so this adapter types into the user's main Muse chat and reads
 # it. It does nothing until the user turns that on. Settings (environment only; the core exports config file values):
 #   HIO_MUSE_MAIN_CHAT  exactly yes: allow hio to use the main Muse chat (required; any other value refuses)
+#   HIO_MUSE_SEND       keys (default, also when empty): Muse stays where it is; the request goes to Muse's process as
+#                       key events, and the send switches to paste in the same attempt when that cannot be used.
+#                       paste: always bring Muse to the front and paste through the clipboard. Any other value
+#                       refuses (error:send-mode), so nothing is sent.
 #   HIO_MUSE_APP_ID     Muse bundle id                                       default com.meta.endo
 #   HIO_OSA_TIMEOUT     seconds one script may run before it is killed       default 30, at least 20
 #   HIO_OSASCRIPT       replaces osascript in tests
@@ -14,6 +18,7 @@ APP_ID=${HIO_MUSE_APP_ID:-com.meta.endo}
 OSA=${HIO_OSASCRIPT:-osascript}
 # only the exact word yes turns it on; 1, true, YES, on, and anything else leave it off
 ON=""; [ "${HIO_MUSE_MAIN_CHAT:-}" != yes ] || ON=1
+WAY=${HIO_MUSE_SEND:-keys}; case $WAY in keys|paste) ;; *) WAY="" ;; esac   # "": a value that is refused
 
 TIMEOUT=${HIO_OSA_TIMEOUT:-30}
 [[ $TIMEOUT =~ ^[1-9][0-9]*$ ]] || TIMEOUT=30
@@ -52,7 +57,7 @@ off() { echo "error:main-chat-off"; exit 0; }
 cmd=${1:-}; shift || true
 case $cmd in
   about)
-    if [ -n "$ON" ]; then echo "Muse by Meta (unofficial): types into and reads the user's main Muse chat (HIO_MUSE_MAIN_CHAT=yes); script time limit ${TIMEOUT}s${raised:+ ($(raised_note))}"
+    if [ -n "$ON" ]; then echo "Muse by Meta (unofficial): types into and reads the user's main Muse chat (HIO_MUSE_MAIN_CHAT=yes); sends by ${WAY:-nothing (HIO_MUSE_SEND is not keys or paste)}; script time limit ${TIMEOUT}s${raised:+ ($(raised_note))}"
     else echo "Muse by Meta (unofficial): off until HIO_MUSE_MAIN_CHAT=yes (hio would use the user's main Muse chat)"; fi ;;
   template) cat "$here/reply.md" ;;
   status)
@@ -69,12 +74,14 @@ case $cmd in
     # muse.js writes "pressing" to the marker right before it presses Return; after that any failure is uncertain.
     mark=$(mktemp); trap 'rm -f "$mark"' EXIT
     mode=real; [ -z "${HIO_MUSE_DRY_RUN:-}" ] || mode=dry
-    r=$(js send "$APP_ID" "${1:?send <file>}" "$mark" "$TIMEOUT" "$mode" "$here")
+    [ -n "$WAY" ] || { echo "error:send-mode"; exit 0; }
+    r=$(js send "$APP_ID" "${1:?send <file>}" "$mark" "$TIMEOUT" "$mode" "$here" "$WAY")
     c=$(code "${r%%$'\n'*}")
     if [ -s "$mark" ] && [ "$c" != sent ]; then case $c in uncertain*) ;; *) c="uncertain:${c#error:}" ;; esac; fi
     echo "$c"
-    # for the record: what showed it went out, whether the clipboard and the front app came back, how long it took
-    f=$(printf '%s\n' "$r" | sed 1d | grep -E '^(by|clipboard|front|focus-ms|box-height)=[a-z0-9-]+$' || true)
+    # for the record: which way it went (way=keys|paste|paste-after-keys, and why it switched), what showed it went
+    # out, how many messages carry the request line, whether the clipboard and the front app came back, how long
+    f=$(printf '%s\n' "$r" | sed 1d | grep -E '^(way|switched|by|messages|type-ms|clipboard|front|focus-ms|box-height)=[a-z0-9-]+$' || true)
     # other answers are one line (docs/adapters.md); their fields go to standard error, for someone checking by hand
     case $c in sent|uncertain*) [ -z "$f" ] || printf '%s\n' "$f" ;; *) [ -z "$f" ] || printf '%s\n' "$f" | sed 's/^/muse: /' >&2 ;; esac ;;
   read)
@@ -97,10 +104,12 @@ case $cmd in
     echo "ok macos"
     [ -z "$raised" ] || echo "ok time-limit ($(raised_note))"
     if [ -z "$ON" ]; then
-      echo "fail main-chat Muse has no conversation hio can use on its own, so hio would type into your main Muse chat and read it (it reads only its own request and the reply after it). To allow that, set HIO_MUSE_MAIN_CHAT=yes (exactly yes) in ~/.config/hio/config. Each send brings Muse to the front for about a second and uses the clipboard (restored afterwards)."
+      echo "fail main-chat Muse has no conversation hio can use on its own, so hio would type into your main Muse chat and read it (it reads only its own request and the reply after it). To allow that, set HIO_MUSE_MAIN_CHAT=yes (exactly yes) in ~/.config/hio/config. Sends leave Muse where it is when its input box has the focus inside Muse; otherwise a send brings Muse to the front for about a second and uses the clipboard (restored afterwards)."
       exit 0
     fi
     echo "ok main-chat"
+    [ -n "$WAY" ] || { echo "fail send-mode HIO_MUSE_SEND is '${HIO_MUSE_SEND}'; it must be exactly keys (the default) or paste."; exit 0; }
+    echo "ok send-mode ($WAY)"
     r=$(js preflight "$APP_ID")
     case ${r%%$'\n'*} in
       ok\ *|fail\ *) ;;
@@ -150,14 +159,19 @@ case $cmd in
       activate-failed) echo "Muse could not be brought to the front, so nothing was typed. Run again." ;;
       focus-not-input) echo "after clicking Muse's input box, the focus was not in it, so nothing was typed. Look at Muse (a dialog may be open), then run again." ;;
       paste-failed) echo "pasting into Muse's input box did not work, so nothing was sent (the box was cleared). Run again." ;;
-      input-changed) echo "Muse's input box changed between pasting and sending, so Return was not pressed and the box was cleared. Run again." ;;
+      input-changed) echo "Muse's input box changed before Return, so Return was not pressed and the box was cleared. Run again." ;;
+      input-not-exact) echo "Muse's input box did not hold the request as expected (its request line missing, or there twice), so Return was not pressed and the box was cleared. Run again." ;;
+      send-mode) echo "HIO_MUSE_SEND is '${HIO_MUSE_SEND:-}', which is neither keys nor paste, so nothing was sent. Set it to keys (the default: Muse stays where it is when it can) or paste (Muse comes to the front for about a second each time), or remove it." ;;
+      keys-not-cleared|input-not-exact-not-cleared) echo "nothing was sent, but text hio typed may still be in Muse's input box. Clear it in Muse before running again." ;;
+      keys-unclear) echo "after typing, Muse's input box showed neither text nor empty, so nothing was sent and the box was left as it is. Look at Muse (it may be answering, or the request may be in the box); clear the box if it holds the request, then run again." ;;
+      frontmost-not-cleared) echo "Muse came to the front (you may be using it) after hio typed the request into its input box, so Return was not pressed and the box was left as it is. Clear the request from Muse's input box (or send it yourself), then run again." ;;
       clipboard-unsaveable) echo "the clipboard holds something hio cannot save and put back exactly (for example a file promise), so nothing was typed and the clipboard was not touched. Copy some plain text, or anything else, then run again." ;;
       clipboard-changed) echo "the clipboard changed while hio was using it (something was copied), so nothing was pasted or sent, and the newer clipboard was kept. Run again." ;;
       clipboard-write-failed) echo "hio could not put the request on the clipboard, so nothing was pasted or sent; the clipboard was put back. Run again." ;;
       clipboard-not-restored) echo "nothing was sent, but the clipboard could not be put back as it was; it may now hold the hio request. Copy what you need again." ;;
-      paste-failed-not-cleared|input-changed-not-cleared|user-active-not-cleared|slow-not-cleared) echo "nothing was sent, but text hio pasted may still be in Muse's input box. Clear it in Muse before running again." ;;
-      dry-run) echo "HIO_MUSE_DRY_RUN is set, so the message was pasted and cleared again without pressing Return; nothing was sent." ;;
-      dry-run-not-cleared) echo "HIO_MUSE_DRY_RUN is set; nothing was sent, but the pasted text may still be in Muse's input box. Clear it in Muse." ;;
+      paste-failed-not-cleared|input-changed-not-cleared|user-active-not-cleared|slow-not-cleared) echo "nothing was sent, but text hio typed or pasted may still be in Muse's input box. Clear it in Muse before running again." ;;
+      dry-run) echo "HIO_MUSE_DRY_RUN is set, so the message was put in the box and cleared again without pressing Return; nothing was sent." ;;
+      dry-run-not-cleared) echo "HIO_MUSE_DRY_RUN is set; nothing was sent, but the message may still be in Muse's input box. Clear it in Muse." ;;
       message-unreadable) echo "the message file could not be read, so nothing was sent." ;;
       script-error) echo "the Muse script stopped with an error before sending, so nothing was sent. Look at Muse and run again." ;;
       timeout) echo "a Muse script did not finish within ${TIMEOUT}s and was stopped; nothing was pressed. Check that Muse responds (HIO_OSA_TIMEOUT sets the limit), then run again." ;;

@@ -6,7 +6,7 @@ let pass = 0;
 function fail(m) { console.error('FAIL: ' + m); process.exit(1); }
 function eq(got, want, what) { if (got !== want) fail(what + ': got ' + JSON.stringify(got) + ', want ' + JSON.stringify(want)); pass++; }
 
-const good = { frontmost: true, focusInBox: true, box: 'text', idle: 0.8, sincePaste: 0.75, elapsed: 3, limit: 30, spare: 10 };
+const good = { frontmost: true, focusInBox: true, box: 'text', content: true, idle: 0.8, sincePaste: 0.75, elapsed: 3, limit: 30, spare: 10 };
 const g = (over) => S.gate(Object.assign({}, good, over));
 eq(g({}), 'press', 'all fine');
 // any key or mouse event after the paste: idle shorter than the time since the paste
@@ -26,6 +26,101 @@ eq(g({ frontmost: 'yes' }), 'input-changed', 'only true counts');
 eq(g({ elapsed: 21 }), 'slow', 'not enough time left');
 eq(g({ elapsed: 20 }), 'press', 'exactly enough time left');
 eq(g({ elapsed: NaN }), 'slow', 'unknown elapsed time');
+// the box read back must hold exactly this request
+eq(g({ content: false }), 'input-not-exact', 'box not exactly the request');
+eq(g({ content: undefined }), 'input-not-exact', 'box not read back');
+eq(g({ content: 'yes' }), 'input-not-exact', 'only true counts as read back');
+eq(g({ content: false, idle: 0.1 }), 'user-active', 'user input wins over a mismatch');
+eq(g({ content: false, frontmost: false }), 'input-changed', 'another app in front wins over a mismatch');
+eq(g({ content: false, elapsed: 25 }), 'input-not-exact', 'a mismatch is never sent, even when slow');
+
+// ---- the key path ----
+eq(S.startsWithControl('[hio request a-1]\nx'), false, 'a request starts with [');
+eq(S.startsWithControl('\nx'), true, 'leading line break');
+eq(S.startsWithControl('\tx'), true, 'leading tab');
+eq(S.startsWithControl('\rx'), true, 'leading return');
+eq(S.startsWithControl('\u007fx'), true, 'leading delete');
+eq(S.startsWithControl(''), true, 'empty message');
+eq(S.startsWithControl(undefined), true, 'no message');
+eq(S.startsWithControl('한국어'), false, 'Korean first');
+eq(S.startsWithControl(' x'), false, 'a space is fine');
+eq(S.startsWithControl('\ud83d\ude42 x'), false, 'an emoji first');
+const kb = (o) => S.keysBlocked(Object.assign({ box: 'empty', message: '[hio request a-1]\nbody', windowId: 227370, otherInputs: 0 }, o));
+eq(kb({}), '', 'key path usable');
+eq(kb({ box: 'text' }), 'box-not-empty', 'a draft goes to the paste checks (which stop without touching it)');
+eq(kb({ box: 'unknown' }), 'box-not-empty', 'unknown box state');
+eq(kb({ box: 'working' }), 'box-not-empty', 'Muse answering');
+eq(kb({ message: '\n[hio request a-1]' }), 'control-start', 'message starting with a line break');
+eq(kb({ message: 'x'.repeat(S.KEYS_MAX) }), '', 'longest message for keys');
+eq(kb({ message: 'x'.repeat(S.KEYS_MAX + 1) }), 'too-long', 'longer is pasted');
+eq(kb({ windowId: 0 }), 'no-window-id', 'window number not found');
+eq(kb({ windowId: undefined }), 'no-window-id', 'window number unknown');
+eq(kb({ otherInputs: 1 }), 'other-input', 'another text field or a sheet');
+eq(kb({ otherInputs: undefined }), 'other-input', 'other inputs not counted');
+eq(kb({ box: 'text', otherInputs: 2 }), 'box-not-empty', 'the box is checked first');
+eq(S.typedStep('text'), 'verify', 'typed text landed');
+eq(S.typedStep('empty'), 'no-text', 'nothing landed: switch to paste');
+eq(S.typedStep('working'), 'unclear', 'box answering after typing');
+eq(S.typedStep('unknown'), 'unclear', 'box unknown after typing');
+eq(S.requestLines('[hio request q1-1]\nbody'), 1, 'one request line');
+eq(S.requestLines('[hio request q1-1]\nbody\n[hio request q1-1]\nbody'), 2, 'typed twice');
+eq(S.requestLines('  [hio request q1-1]  \r\nbody'), 1, 'spaces and CRLF around');
+eq(S.requestLines('see [hio request q1-1] here'), 0, 'not a line of its own');
+eq(S.requestLines('[hio request q 1]'), 0, 'not a tag');
+eq(S.requestLines(null), 0, 'nothing read');
+const m = '[hio request q1-1]\nCompare two public APIs.\n한국어 줄\n';
+eq(S.contentMatches(m, m), true, 'exactly the request');
+eq(S.contentMatches(m.replace(/\n$/, ''), m), true, 'the box drops the final line break');
+eq(S.contentMatches(m + '\n', m), true, 'an extra final line break');
+eq(S.contentMatches(m.slice(0, -3), m), false, 'characters missing');
+eq(S.contentMatches(m.replace('public', 'publ'), m), false, 'characters missing inside');
+eq(S.contentMatches(m + m, m), false, 'the request twice (a late copy)');
+eq(S.contentMatches('x' + m, m), false, 'something before it');
+eq(S.contentMatches(m.replace('Compare', 'compare'), m), false, 'a changed character');
+eq(S.contentMatches(' ' + m, m), false, 'a leading space counts');
+eq(S.contentMatches(null, m), false, 'box not read');
+eq(S.contentMatches('', m), false, 'box read empty');
+eq(S.contentMatches('body', 'body'), false, 'no request line: never sent this way');
+eq(S.contentMatches(m, ''), false, 'no message');
+const twice = '[hio request q1-1]\n[hio request q1-1]\n';
+eq(S.contentMatches(twice, twice), false, 'a message carrying the request line twice');
+// the paste path: Muse's page may change characters of a paste (" --- " to a dash), so only the request line counts
+const pm = '[hio request q1-1]\nPlease handle it.\n\n--- request ---\nbody\n--- end of request ---\n';
+eq(S.pasteMatches(pm, pm), true, 'paste: exactly the request');
+eq(S.pasteMatches(pm.replace(/---/g, '\u2014'), pm), true, 'paste: dashes changed by the page');
+eq(S.pasteMatches(pm + pm, pm), false, 'paste: the request twice (a late copy)');
+eq(S.pasteMatches(pm.replace('q1-1', 'q1-2'), pm), false, 'paste: another attempt\'s request line');
+eq(S.pasteMatches(pm.replace('[hio request q1-1]\n', ''), pm), false, 'paste: request line missing');
+eq(S.pasteMatches('[hio request q1-1]\n[hio request q9-9]\n', pm), false, 'paste: another request line next to it');
+eq(S.pasteMatches('', pm), false, 'paste: box read empty');
+eq(S.pasteMatches('   \n', pm), false, 'paste: only white space');
+eq(S.pasteMatches(null, pm), false, 'paste: box not read');
+eq(S.pasteMatches('plain text', 'plain text'), true, 'paste: a message without request line, none in the box');
+eq(S.pasteMatches('[hio request q1-1]\nx', 'plain text'), false, 'paste: a request line that is not in the message');
+eq(S.requestLineOf('x\n  [hio request a-1] \n'), '[hio request a-1]', 'request line found and trimmed');
+eq(S.requestLineOf('none'), '', 'no request line');
+eq(S.clearedStep('empty'), 'switch', 'cleared: paste');
+eq(S.clearedStep('text'), 'fail', 'not cleared: stop');
+eq(S.clearedStep('unknown'), 'fail', 'unknown after clearing: stop');
+const gk = (o) => S.gateKeys(Object.assign({ content: true, frontmost: false, box: 'text', elapsed: 2, limit: 30, spare: 10 }, o));
+eq(gk({}), 'press', 'key path: all fine');
+eq(gk({ content: false }), 'input-not-exact', 'key path: not exact');
+eq(gk({ frontmost: true }), 'frontmost', 'Muse came to the front');
+eq(gk({ frontmost: undefined }), 'frontmost', 'front app unknown');
+eq(gk({ box: 'empty' }), 'input-changed', 'box emptied');
+eq(gk({ box: 'working' }), 'input-changed', 'Muse started answering');
+eq(gk({ elapsed: 21 }), 'slow', 'key path: not enough time left');
+eq(gk({ elapsed: NaN }), 'slow', 'key path: unknown elapsed time');
+eq(gk({ content: false, frontmost: true }), 'input-not-exact', 'a mismatch is reported first');
+eq(S.messagesField(1), 'messages=1', 'one message');
+eq(S.messagesField(2), 'messages=2', 'went out twice');
+eq(S.messagesField(0), 'messages=0', 'not shown yet');
+eq(S.messagesField(-1), 'messages=unknown', 'not counted');
+eq(S.messagesField(undefined), 'messages=unknown', 'no count');
+eq(/^messages=[a-z0-9-]+$/.test(S.messagesField(3)), true, 'a record field the adapter passes on');
+// the key path's answer: no clipboard and no front-app fields
+eq(S.finish({ result: 'sent', pressed: true, clipboard: 'not-used', front: 'not-needed', focusMs: null, extra: ['way=keys', 'type-ms=212', 'by=input-cleared', 'messages=1'] }),
+  'sent\nway=keys\ntype-ms=212\nby=input-cleared\nmessages=1', 'key path answer');
 
 const snap = (o) => Object.assign({ items: [['public.utf8-plain-text']], missing: 0, readable: true, before: 7, after: 7 }, o);
 eq(S.usableBoard(snap({ items: [] })), true, 'empty clipboard (0 items read)');

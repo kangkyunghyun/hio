@@ -19,7 +19,7 @@ Use `hio` if it is on PATH (`command -v hio`). Otherwise try `~/.hio/bin/hio` (t
 | Muse by Meta | `muse` | off until the user sets `HIO_MUSE_MAIN_CHAT=yes`; then it types into the user's main Muse chat |
 | Pickle | `pickle` | off until the user sets `HIO_PICKLE_MAIN_CHAT=yes`; then it types into the user's main Pickle chat |
 
-If the user names an app, pass it with `--app`. Otherwise the default is `HIO_APP`, else `duet`. Never set `HIO_MUSE_MAIN_CHAT` or `HIO_PICKLE_MAIN_CHAT` yourself (Pickle works the same way): if `check --app muse` says it is off, tell the user what it means (hio would type into their main Muse chat, bring Muse to the front for about a second per send, and use the clipboard) and let them decide.
+If the user names an app, pass it with `--app`. Otherwise the default is `HIO_APP`, else `duet`. Never set `HIO_MUSE_MAIN_CHAT` or `HIO_PICKLE_MAIN_CHAT` yourself (Pickle works the same way): if `check --app muse` says it is off, tell the user what it means (hio would type into their main Muse chat; a send usually leaves Muse in the background, but can bring Muse to the front for about two seconds and use the clipboard) and let them decide.
 
 ## Use it
 
@@ -89,6 +89,6 @@ Environment variables win over `~/.config/hio/config` (`KEY=VALUE` lines, never 
 - A reply longer than the window is read by scrolling the dedicated window. If part of it between the markers cannot be seen (`reply-gap-up`, `reply-gap-down`) or scrolling does not reach the start or the end in time (`start-too-far`, `end-too-far`), reading exits 7 and the reply stays in the window. If the user brings the app to the front while it scrolls, it stops and reads again later.
 - Link addresses are not readable from Duet's window, so the message asks for plain-text URLs. If a result names sources without URLs, say so instead of guessing them.
 - Only `.md`, `.csv`, and small images come back (as text in the reply; images as base64). PDFs and other attachments stay in the dedicated app window.
-- Muse: each send brings Muse to the front for about a second and uses the clipboard (put back afterwards); keys the user types in that second can land in Muse. Muse shows replies formatted, so bold and italics are lost and a link comes back as `text (address)`; headings, lists, tables, and code blocks come back.
+- Muse: a send leaves Muse in the background when its input box has the focus inside Muse; otherwise (the first send after Muse starts, for example) it brings Muse to the front for about two seconds and uses the clipboard (put back afterwards), and keys the user types then can land in Muse. Muse shows replies formatted, so bold and italics are lost and a link comes back as `text (address)`; headings, lists, tables, and code blocks come back.
 - Pickle: the main chat must be the conversation shown in Pickle; hio does not switch to it. Each send goes in through Accessibility without bringing Pickle to the front; while the reply is awaited, Pickle's window may be minimized and restored so that it shows on top of other windows. If its window is minimized, hio does not restore it and asks the user to open Pickle. A long report can take 20 minutes. Pickle can act on the user's mail; the request asks it to answer only in the chat.
 - Not supported yet: binary attachments, Duet's connected-computer mode, and recurring Duet tasks.
