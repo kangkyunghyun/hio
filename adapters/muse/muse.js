@@ -14,11 +14,14 @@
 //   accessibility tree shows as one button, with nothing inside. Two ways (HIO_MUSE_SEND, see send-rules.js):
 //   keys (the default): Muse stays where it is. The whole message goes to Muse's process as one keyboard event
 //   carrying the text (CGEventPostToPid; nothing reaches the app in front, the pointer and the clipboard are not
-//   used). It lands only if the box already has the focus inside Muse's page. The box is then read back through the
-//   page's selection (select to the start, read, move to the end) and Return is pressed only if it holds exactly
-//   this request and Muse is still not in front. If the key path cannot be used, nothing landed, or what landed was
-//   not exact (it is deleted again first), send switches to paste in the same attempt.
-//   paste: brings Muse to the front for about a second, clicks the middle of the input box, pastes the message,
+//   used). It lands only if the box already has the focus inside Muse's page. Before each key, the page's selection
+//   proves where it lands: a caret whose bounds lie inside the box (before typing, selecting, and Return), or a
+//   selection in the box (before Backspace); without that proof no key is sent. The box is then read back through
+//   the selection (select to the start, read, move to the end) and Return is pressed only if it holds exactly this
+//   request and Muse is still not in front. Text is deleted only if it is exactly what hio typed, or its start;
+//   anything else is left alone and nothing is sent. If the key path cannot be used, nothing landed, or what landed
+//   was not exact (and was deleted again), send switches to paste in the same attempt.
+//   paste: brings Muse to the front for about two seconds, clicks the middle of the input box, pastes the message,
 //   presses Return, and then puts back the app that was in front, the pointer position, and everything that was
 //   on the clipboard (every item and type). It starts only when Muse is not in front and the keyboard and mouse
 //   have been idle for a while, and it presses Return only if Muse is still in front, the focus is in the input box,
@@ -287,25 +290,41 @@ function stringOfRange(web, range) {
   if (!range || $.AXUIElementCopyParameterizedAttributeValue(web, $('AXStringForTextMarkerRange'), range, r) !== 0) return null;
   try { var o = ObjC.unwrap(ObjC.castRefToObject(r[0])); return typeof o === 'string' ? o : null; } catch (x) { return null; }
 }
-// the input box's text, read through the page's selection: the box's text is not in the accessibility tree, but
-// the selection inside it is. Selects from the caret (at the end after typing or pasting) to the start, reads, and
-// moves the caret back to the end. Only called while the box shows text and the focus is in it. The text is only
-// compared with the message, never printed.
-function readBox(app, wid, win) {
-  var web = webArea(win);
-  if (!web) return null;
-  keySelectToStart(app.pid, wid); delay(0.15);
-  var s = stringOfRange(web, attr(web, 'AXSelectedTextMarkerRange'));
-  keyToEnd(app.pid, wid); delay(0.1);
-  return s;
+function rectOf(v) {
+  if (!v) return null;
+  try { var m = /x:(-?[0-9.]+) y:(-?[0-9.]+) w:(-?[0-9.]+) h:(-?[0-9.]+)/.exec(ObjC.unwrap(v.description)); return m ? m.slice(1).map(parseFloat) : null; } catch (x) { return null; }
 }
-// delete the box's whole text (only used after hio typed into an empty box: all of it is hio's); true if empty after
-function clearKeys(app, wid, win) {
-  for (var i = 0; i < 2; i++) {
-    keyToEnd(app.pid, wid); keySelectToStart(app.pid, wid); keyBackspace(app.pid, wid);
-    if (waitFor(function () { var c = composers(win); return c.length === 1 && boxState(c[0]) === 'empty'; }, 1)) return true;
-  }
-  return false;
+// io: the app for the key path in send-rules.js (keysSend, readBack, clearOwn, afterSwitchWait). The page's
+// selection (its text and bounds) is what proves the caret is in the input box before each key; its text is only
+// compared, never printed.
+function museIo(app, wid, win, mark) {
+  var web = webArea(win);
+  var one = function () { var c = composers(win); return c.length === 1 ? c[0] : null; };
+  return {
+    box: function () { var c = one(); return c ? boxState(c) : 'unknown'; },
+    boxFrame: function () {
+      var c = one(); if (!c) return null;
+      var f = [num(c, 'AXPosition', 'x'), num(c, 'AXPosition', 'y'), num(c, 'AXSize', 'w'), num(c, 'AXSize', 'h')];
+      return f.some(function (v) { return v === null; }) ? null : f;
+    },
+    selection: function () {
+      if (!web) return null;
+      var sel = attr(web, 'AXSelectedTextMarkerRange');
+      if (!sel) return null;
+      var r = Ref(), b = null;
+      if ($.AXUIElementCopyParameterizedAttributeValue(web, $('AXBoundsForTextMarkerRange'), sel, r) === 0) b = rectOf(ObjC.castRefToObject(r[0]));
+      return { text: stringOfRange(web, sel), bounds: b };
+    },
+    frontmost: function () { return bool(app.ax, 'AXFrontmost'); },
+    type: function (t) { pidKey(app.pid, wid, 0, t, 0); },
+    selectToStart: function () { keySelectToStart(app.pid, wid); },
+    toEnd: function () { keyToEnd(app.pid, wid); },
+    backspace: function () { keyBackspace(app.pid, wid); },
+    pressReturn: function () { keyReturn(app.pid, wid); },
+    sleep: function (sec) { delay(sec); },
+    now: now,
+    mark: function (t) { writeFile(mark, t); }
+  };
 }
 // text fields other than the input box, and sheets, in Muse's main window: typed text could land in one of them
 function otherInputs(win) {
@@ -335,40 +354,6 @@ function countRequest(win, tag, R) {
   } catch (x) { return -1; }
 }
 
-// keysSend(k): the key path. k: app, win, wid, msg, S, mark, dry, limit, spare, started.
-// -> {switched: <reason>} to go on with paste (nothing was pressed and the box is empty), or
-//    {result, pressed, fields} as the answer
-function keysSend(k) {
-  var app = k.app, win = k.win, S = k.S, box = function () { var c = composers(win); return c.length === 1 ? boxState(c[0]) : 'unknown'; };
-  var t0 = now();
-  pidKey(app.pid, k.wid, 0, k.msg, 0);
-  if (!waitFor(function () { return box() === 'text'; }, 1.5)) delay(0.5);   // 0.5 s more for a late one
-  var step = S.typedStep(box());
-  if (step === 'no-text') return { switched: 'no-text' };
-  if (step !== 'verify') return { result: 'error:keys-unclear', pressed: false, fields: [] };
-  var fields = ['type-ms=' + Math.round((now() - t0) * 1000)];
-  var ok = S.contentMatches(readBox(app, k.wid, win), k.msg);
-  if (!ok) {
-    if (S.clearedStep(clearKeys(app, k.wid, win) ? 'empty' : box()) === 'switch') return { switched: 'not-exact' };
-    return { result: 'error:keys-not-cleared', pressed: false, fields: fields };
-  }
-  // The press marker goes first, so that nothing but the last check stands between that check and Return.
-  writeFile(k.mark, 'pressing');
-  var g = S.gateKeys({ content: ok, frontmost: bool(app.ax, 'AXFrontmost'), box: box(), elapsed: now() - k.started, limit: k.limit, spare: k.spare });
-  if (g !== 'press' || k.dry) {
-    writeFile(k.mark, '');
-    if (g === 'frontmost') return { result: 'error:frontmost-not-cleared', pressed: false, fields: fields };   // the user may be typing in Muse: hands off
-    var cleared = clearKeys(app, k.wid, win);
-    if (k.dry && g === 'press') return { result: cleared ? 'error:dry-run' : 'error:dry-run-not-cleared', pressed: false, fields: fields };
-    if (g === 'slow') return { result: cleared ? 'busy:slow' : 'error:slow-not-cleared', pressed: false, fields: fields };
-    return { result: cleared ? 'error:input-changed' : 'error:input-changed-not-cleared', pressed: false, fields: fields };
-  }
-  keyReturn(app.pid, k.wid);
-  var gone = waitFor(function () { return box() !== 'text'; }, 6);
-  if (gone) fields.push('by=input-cleared');
-  return { result: gone ? 'sent' : 'uncertain:input-not-cleared', pressed: true, fields: fields };
-}
-
 function send(id, file, mark, limit, dry, dir, way) {
   var started = now();
   var rulesSrc = readFile(dir + '/send-rules.js'), replySrc = readFile(dir + '/reply.js');
@@ -394,16 +379,17 @@ function send(id, file, mark, limit, dry, dir, way) {
   var spare = Math.min(10, limit / 2);
   var wid = windowNumber(app, win), lead = [];
 
+  var io = museIo(app, wid, win, mark);
+
   if (way === 'keys') {
     var why = S.keysBlocked({ box: st, message: msg, windowId: wid, otherInputs: otherInputs(win) }), k = null;
     if (!why) {
       try {
-        k = keysSend({ app: app, win: win, wid: wid, msg: msg, S: S, mark: mark, dry: dry, limit: limit, spare: spare, started: started });
+        k = S.keysSend(io, { msg: msg, dry: dry, limit: limit, spare: spare, started: started });
       } catch (e) {
         if (readFile(mark) === 'pressing') return 'uncertain:script-error';
-        // nothing pressed: delete anything hio typed (the box was empty before)
-        try { var cc0 = composers(win); if (cc0.length === 1 && boxState(cc0[0]) === 'text' && !clearKeys(app, wid, win)) return 'error:keys-not-cleared'; } catch (x) { return 'error:keys-not-cleared'; }
-        return 'error:script-error';
+        // nothing pressed: delete hio's own text, if it is there and exactly hio's (the rules prove each key)
+        try { var cl = S.clearOwn(io, msg); return cl === 'cleared' ? 'error:script-error' : S.keptCode(cl); } catch (x) { return 'error:keys-not-cleared'; }
       }
       if (!k.switched) {
         if (k.pressed) k.fields.push(S.messagesField(waitCount(win, tag, R)));
@@ -412,16 +398,20 @@ function send(id, file, mark, limit, dry, dir, way) {
       why = k.switched;
     }
     lead = ['way=paste-after-keys', 'switched=' + why];
-    // the paste path starts from its own checks again (a late copy of the typed text would show here as text)
-    c = composers(win);
-    if (c.length !== 1) return c.length ? 'error:input-not-unique' : 'error:input-not-found';
-    if (bool(app.ax, 'AXFrontmost')) return 'busy:frontmost';
-    st = boxState(c[0]);
-    if (st === 'working' || st === 'unknown') return 'busy:slow';
-    if (st === 'text') return 'error:input-not-empty';
   } else lead = ['way=paste'];
   // hio's own key events reset the system's idle time: count the user's idle time only from after them
   if (lastPidKey) { var until = lastPidKey + IDLE_BEFORE + 0.1; while (now() < until) delay(0.1); }
+  if (lastPidKey) {
+    // the box must be empty again before anything is pasted (a late copy of the typed text, or someone's)
+    var late = S.afterSwitchWait(io, msg);
+    if (late) return late;
+  }
+  c = composers(win);
+  if (c.length !== 1) return c.length ? 'error:input-not-unique' : 'error:input-not-found';
+  if (bool(app.ax, 'AXFrontmost')) return 'busy:frontmost';
+  st = boxState(c[0]);
+  if (st === 'working' || st === 'unknown') return 'busy:slow';
+  if (st === 'text') return 'error:input-not-empty';
   if (idle() < IDLE_BEFORE) return 'busy:user-active';
 
   var ws = $.NSWorkspace.sharedWorkspace, prev = ws.frontmostApplication;
@@ -468,12 +458,14 @@ function send(id, file, mark, limit, dry, dir, way) {
       var cc = composers(win);
       fields.push('box-height=' + Math.round(num(cc.length === 1 ? cc[0] : c[0], 'AXSize', 'h') || 0) + '-from-' + Math.round(h));
       if (!filled || cc.length !== 1) return clear() ? 'error:paste-failed' : 'error:paste-failed-not-cleared';
-      // read the box back: this request line exactly once (a late copy of text typed on the key path would make two)
-      var content = S.pasteMatches(readBox(app, wid, win), msg);
-      lastEvent = now();   // the read's own keys are not the user's
       // The press marker goes first, so that nothing but the last check stands between that check and Return. If
       // the check fails, the marker is emptied again: nothing was pressed.
       writeFile(mark, 'pressing');
+      // read the box back right before Return: this request line exactly once and no other (a late copy of text
+      // typed on the key path would make two); the box showing text is not enough
+      var rb = focusedComposer() ? S.readBack(io) : { proven: false };
+      var content = rb.proven === true && S.pasteMatches(rb.text, msg);
+      lastEvent = now();   // the read's own keys are not the user's
       var f = attr(app.ax, 'AXFocusedUIElement'), inBox = !!f && isComposer(f);
       var g = S.gate({
         frontmost: bool(app.ax, 'AXFrontmost'), focusInBox: inBox, box: inBox ? boxState(f) : 'unknown', content: content,

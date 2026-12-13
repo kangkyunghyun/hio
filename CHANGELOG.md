@@ -8,14 +8,14 @@ When you change README.md, change README.ko.md in the same commit (see AGENTS.md
 
 ### Changed
 
-- Muse: sends no longer bring Muse to the front when its input box has the focus inside Muse. The whole request goes to Muse's process as one keyboard event carrying the text, the box is read back, and Return follows the same way only if the box holds exactly the request and Muse is still not frontmost; the pointer and the clipboard are not used. If the text does not land (no focus, for example the first send after Muse starts), is not exactly the request (Muse changes some typed characters; hio deletes it first), or the key way cannot be used (another text field or a sheet, a request starting with a line break, a very long request), the same send takes the earlier paste way. The key events use an event field macOS does not document (the window number), so a macOS or Muse update may stop the key way; sends then paste.
-- Muse: before Return, the paste way now reads the box back and sends only if it carries this request line exactly once.
+- Muse: sends no longer bring Muse to the front when its input box has the focus inside Muse. The whole request goes to Muse's process as one keyboard event carrying the text, the box is read back, and Return follows the same way only if the box holds exactly the request and Muse is still not frontmost; the pointer and the clipboard are not used. Before each key, the caret Muse's page reports must be in the input box, else no key is sent. If the caret is not there (for example at the first send after Muse starts), the text does not land, only its start lands (deleted first), or the key way cannot be used (another text field or a sheet; a request with quotes, `--`, or two spaces in a row, which Muse may change as they are typed; a request starting with a line break; a very long request), the same send takes the earlier paste way. Text in the box is deleted only if it is exactly what hio typed or its start; anything else stays, and nothing is sent. The key events use an event field macOS does not document (the window number), so a macOS or Muse update may stop the key way; sends then paste.
+- Muse: right before Return, the paste way now reads the box back and sends only if it carries this request line exactly once and no other.
 - Muse: the request text marks the request with `=== request ===` and `=== end of request ===` lines instead of `---` lines, which Muse turned into dashes.
 - Muse: `outbox/<id>.sent` records the way (`way=keys|paste|paste-after-keys`), why a send switched (`switched=`), and how many chat messages carry the request line after Return (`messages=`).
 
 ### Added
 
-- `HIO_MUSE_SEND=paste` always sends the earlier way (Muse in front for about two seconds, the clipboard, then everything put back). The value must be exactly `keys` (the default) or `paste`; any other value refuses, and `hio check` says so.
+- `HIO_MUSE_SEND=paste` always sends the earlier way (Muse in front for about two seconds, the clipboard, then everything put back). The value must be exactly `keys` (the default when it is not set) or `paste`; any other value, an empty one too, refuses, and `hio check` says so.
 
 ## 0.3.1 (2026-12-13)
 

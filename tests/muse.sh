@@ -60,7 +60,8 @@ for c in busy:slow busy:frontmost error:main-chat-off error:accessibility error:
          error:user-active-not-cleared error:slow-not-cleared error:message-unreadable error:script-error error:timeout \
          error:duplicate-tag error:reply-split error:end-not-last error:reply-too-large error:reader-missing error:unexpected \
          error:send-mode error:input-not-exact error:input-not-exact-not-cleared error:keys-not-cleared error:keys-unclear \
-         error:frontmost-not-cleared error:dry-run error:dry-run-not-cleared; do
+         error:frontmost-not-cleared error:dry-run error:dry-run-not-cleared error:keys-text-kept error:keys-focus-lost \
+         error:keys-late; do
   [ -n "$("$a" explain "$c")" ] || fail "no explanation for $c"; ok
   [ -n "$("$a" explain "$c" read)" ] || fail "no read explanation for $c"; ok
 done
@@ -72,15 +73,16 @@ done
 grep -qE '^send com.meta.endo /tmp/msg /.+ 3 real /.+/adapters/muse keys$' "$tmp/calls" || fail "send arguments: $(cat "$tmp/calls")"; ok
 : > "$tmp/calls"; HIO_MUSE_DRY_RUN=1 "$a" send /tmp/msg >/dev/null
 grep -qE ' 3 dry /.+/adapters/muse keys$' "$tmp/calls" || fail "dry-run arguments: $(cat "$tmp/calls")"; ok
-for v in keys ''; do
-  : > "$tmp/calls"; HIO_MUSE_SEND="$v" "$a" send /tmp/msg >/dev/null
-  grep -qE ' real /.+/adapters/muse keys$' "$tmp/calls" || fail "HIO_MUSE_SEND='$v' should send by keys: $(cat "$tmp/calls")"; ok
-done
+# keys when not set, or set to keys
+: > "$tmp/calls"; ( unset HIO_MUSE_SEND; "$a" send /tmp/msg >/dev/null )
+grep -qE ' real /.+/adapters/muse keys$' "$tmp/calls" || fail "HIO_MUSE_SEND not set should send by keys: $(cat "$tmp/calls")"; ok
+: > "$tmp/calls"; HIO_MUSE_SEND="keys" "$a" send /tmp/msg >/dev/null
+grep -qE ' real /.+/adapters/muse keys$' "$tmp/calls" || fail "HIO_MUSE_SEND=keys: $(cat "$tmp/calls")"; ok
 : > "$tmp/calls"; HIO_MUSE_SEND="paste" "$a" send /tmp/msg >/dev/null
 grep -qE ' real /.+/adapters/muse paste$' "$tmp/calls" || fail "HIO_MUSE_SEND=paste: $(cat "$tmp/calls")"; ok
 # only exactly keys or paste: anything else refuses before Muse is touched, and preflight says so
 : > "$tmp/calls"
-for v in KEYS Keys PASTE 1 true ' keys' 'paste ' ax; do
+for v in '' KEYS Keys PASTE 1 true ' keys' 'paste ' ax; do
   [ "$(HIO_MUSE_SEND="$v" "$a" send /tmp/msg)" = error:send-mode ] || fail "HIO_MUSE_SEND='$v' must refuse"; ok
   grep -q '^fail send-mode ' <<<"$(HIO_MUSE_SEND="$v" "$a" preflight)" || fail "preflight with HIO_MUSE_SEND='$v'"; ok
 done
@@ -89,6 +91,15 @@ done
 osa 'preflight) printf "ok installed\n" ;;'
 grep -qx 'ok send-mode (keys)' <<<"$("$a" preflight)" || fail "preflight names the send way: $("$a" preflight)"; ok
 grep -qx 'ok send-mode (paste)' <<<"$(HIO_MUSE_SEND="paste" "$a" preflight)" || fail "preflight with paste"; ok
+# an empty value is refused, and the explanation says so; the new answers say whether text may be left in the box
+"$a" explain error:send-mode | grep -q 'empty value is refused' || fail "explain send-mode names the empty value"; ok
+"$a" explain error:keys-text-kept | grep -q 'did not delete it and sent nothing' || fail "explain keys-text-kept"; ok
+"$a" explain error:keys-focus-lost | grep -q 'pressed no more keys and sent nothing' || fail "explain keys-focus-lost"; ok
+"$a" explain error:keys-late | grep -q 'deleted it and sent nothing' || fail "explain keys-late"; ok
+for c in keys-text-kept keys-focus-lost keys-late; do
+  osa "send) echo error:$c ;;"
+  [ "$("$a" send x)" = "error:$c" ] || fail "send passes error:$c on"; ok
+done
 # record lines after sent are passed on; anything else is not
 osa "send) printf 'sent\nby=input-cleared\nclipboard=restored\nfront=restored\nfocus-ms=900\nnoise line\n' ;;"
 out=$("$a" send x)

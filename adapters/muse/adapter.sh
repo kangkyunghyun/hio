@@ -3,10 +3,10 @@
 # Muse has no conversation hio could use on its own, so this adapter types into the user's main Muse chat and reads
 # it. It does nothing until the user turns that on. Settings (environment only; the core exports config file values):
 #   HIO_MUSE_MAIN_CHAT  exactly yes: allow hio to use the main Muse chat (required; any other value refuses)
-#   HIO_MUSE_SEND       keys (default, also when empty): Muse stays where it is; the request goes to Muse's process as
+#   HIO_MUSE_SEND       keys (the default when not set): Muse stays where it is; the request goes to Muse's process as
 #                       key events, and the send switches to paste in the same attempt when that cannot be used.
-#                       paste: always bring Muse to the front and paste through the clipboard. Any other value
-#                       refuses (error:send-mode), so nothing is sent.
+#                       paste: always bring Muse to the front and paste through the clipboard. Any other value,
+#                       the empty one too, refuses (error:send-mode), so nothing is sent.
 #   HIO_MUSE_APP_ID     Muse bundle id                                       default com.meta.endo
 #   HIO_OSA_TIMEOUT     seconds one script may run before it is killed       default 30, at least 20
 #   HIO_OSASCRIPT       replaces osascript in tests
@@ -18,7 +18,7 @@ APP_ID=${HIO_MUSE_APP_ID:-com.meta.endo}
 OSA=${HIO_OSASCRIPT:-osascript}
 # only the exact word yes turns it on; 1, true, YES, on, and anything else leave it off
 ON=""; [ "${HIO_MUSE_MAIN_CHAT:-}" != yes ] || ON=1
-WAY=${HIO_MUSE_SEND:-keys}; case $WAY in keys|paste) ;; *) WAY="" ;; esac   # "": a value that is refused
+WAY=${HIO_MUSE_SEND-keys}; case $WAY in keys|paste) ;; *) WAY="" ;; esac   # not set: keys; "" after this: a refused value (an empty one too)
 
 TIMEOUT=${HIO_OSA_TIMEOUT:-30}
 [[ $TIMEOUT =~ ^[1-9][0-9]*$ ]] || TIMEOUT=30
@@ -104,7 +104,7 @@ case $cmd in
     echo "ok macos"
     [ -z "$raised" ] || echo "ok time-limit ($(raised_note))"
     if [ -z "$ON" ]; then
-      echo "fail main-chat Muse has no conversation hio can use on its own, so hio would type into your main Muse chat and read it (it reads only its own request and the reply after it). To allow that, set HIO_MUSE_MAIN_CHAT=yes (exactly yes) in ~/.config/hio/config. Sends leave Muse where it is when its input box has the focus inside Muse; otherwise a send brings Muse to the front for about a second and uses the clipboard (restored afterwards)."
+      echo "fail main-chat Muse has no conversation hio can use on its own, so hio would type into your main Muse chat and read it (it reads only its own request and the reply after it). To allow that, set HIO_MUSE_MAIN_CHAT=yes (exactly yes) in ~/.config/hio/config. Sends leave Muse where it is when its input box has the focus inside Muse; otherwise a send brings Muse to the front for about two seconds and uses the clipboard (restored afterwards)."
       exit 0
     fi
     echo "ok main-chat"
@@ -161,8 +161,11 @@ case $cmd in
       paste-failed) echo "pasting into Muse's input box did not work, so nothing was sent (the box was cleared). Run again." ;;
       input-changed) echo "Muse's input box changed before Return, so Return was not pressed and the box was cleared. Run again." ;;
       input-not-exact) echo "Muse's input box did not hold the request as expected (its request line missing, or there twice), so Return was not pressed and the box was cleared. Run again." ;;
-      send-mode) echo "HIO_MUSE_SEND is '${HIO_MUSE_SEND:-}', which is neither keys nor paste, so nothing was sent. Set it to keys (the default: Muse stays where it is when it can) or paste (Muse comes to the front for about a second each time), or remove it." ;;
+      send-mode) echo "HIO_MUSE_SEND is '${HIO_MUSE_SEND:-}', which is neither keys nor paste, so nothing was sent. Set it to keys (the default: Muse stays where it is when it can) or paste (Muse comes to the front for about two seconds each time), or remove the line (an empty value is refused too)." ;;
       keys-not-cleared|input-not-exact-not-cleared) echo "nothing was sent, but text hio typed may still be in Muse's input box. Clear it in Muse before running again." ;;
+      keys-text-kept) echo "after typing in the background, Muse's input box held text that is not exactly hio's request, so hio did not delete it and sent nothing. It may be hio's request with some characters changed by Muse, or text of yours. Look at Muse's input box and clear it if it is hio's, then run again." ;;
+      keys-focus-lost) echo "after typing in the background, hio could no longer prove that the caret was in Muse's input box, so it pressed no more keys and sent nothing. The request may be in Muse's input box; clear it there, then run again." ;;
+      keys-late) echo "the request typed in the background reached Muse's input box late, after hio had given up on it; hio deleted it and sent nothing (nothing was pasted). Run again." ;;
       keys-unclear) echo "after typing, Muse's input box showed neither text nor empty, so nothing was sent and the box was left as it is. Look at Muse (it may be answering, or the request may be in the box); clear the box if it holds the request, then run again." ;;
       frontmost-not-cleared) echo "Muse came to the front (you may be using it) after hio typed the request into its input box, so Return was not pressed and the box was left as it is. Clear the request from Muse's input box (or send it yourself), then run again." ;;
       clipboard-unsaveable) echo "the clipboard holds something hio cannot save and put back exactly (for example a file promise), so nothing was typed and the clipboard was not touched. Copy some plain text, or anything else, then run again." ;;
