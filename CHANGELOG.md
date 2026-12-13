@@ -4,7 +4,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 When you change README.md, change README.ko.md in the same commit (see AGENTS.md).
 
-## Unreleased
+## 0.3.1 (2026-12-13)
 
 ### Changed
 
@@ -14,6 +14,10 @@ When you change README.md, change README.ko.md in the same commit (see AGENTS.md
 ### Added
 
 - `HIO_PICKLE_SEND=paste` keeps the 0.3.0 way of sending to Pickle (Pickle in front for about two seconds, the clipboard, then everything put back). The value must be exactly `ax` (the default) or `paste`; any other value refuses, and `hio check` says so.
+
+### Known limitations
+
+- Pickle: replies are rebuilt from fonts, so list bullets, numbers, and nesting, `###` heading levels (they come back as bold lines), and code block language labels can be lost. README's Pickle section says so.
 
 ## 0.3.0 (2026-12-13)
 
