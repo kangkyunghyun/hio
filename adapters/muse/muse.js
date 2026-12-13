@@ -11,19 +11,33 @@
 //   user message carrying this attempt's request line and what comes after it are read (reply.js); everything before
 //   it is skipped, and no text of other messages is ever printed.
 // - Sending cannot be done through accessibility: Muse's input box and Send button sit inside an element the
-//   accessibility tree shows as one button, with nothing inside. So send brings Muse to the front for about a
-//   second, clicks the middle of the input box, pastes the message, presses Return, and then puts back the app
-//   that was in front, the pointer position, and everything that was on the clipboard (every item and type).
-//   It starts only when Muse is not in front and the keyboard and mouse have been idle for a while, and it presses
-//   Return only if Muse is still in front, the focus is in the input box, the box shows it holds text, and no key
-//   or mouse event came after its own last one. It never presses any other button, and never presses the input
-//   box element itself (that opens the file picker).
+//   accessibility tree shows as one button, with nothing inside. Two ways (HIO_MUSE_SEND, see send-rules.js):
+//   keys (the default): Muse stays where it is. The whole message goes to Muse's process as one keyboard event
+//   carrying the text (CGEventPostToPid; nothing reaches the app in front, the pointer and the clipboard are not
+//   used). It lands only if the box already has the focus inside Muse's page. Before each key, the page's selection
+//   proves where it lands: a caret whose bounds lie inside the box (before typing, selecting, and Return), or a
+//   selection that starts inside it (before reading and Backspace); below the box only when nothing but empty
+//   groups lies below it and within the height hio's text can take (send-rules.js caretOk, selectionOk). Without
+//   that proof no key is sent. The box is then read back through
+//   the selection (select to the start, read, move to the end) and Return is pressed only if it holds exactly this
+//   request and Muse is still not in front. Text is deleted only if it is exactly what hio typed, or its start;
+//   anything else is left alone and nothing is sent. If the key path cannot be used, nothing landed, or what landed
+//   was not exact (and was deleted again), send switches to paste in the same attempt.
+//   paste: brings Muse to the front for about two seconds, clicks the middle of the input box, pastes the message,
+//   presses Return, and then puts back the app that was in front, the pointer position, and everything that was
+//   on the clipboard (every item and type). It starts only when Muse is not in front and the keyboard and mouse
+//   have been idle for a while, and it presses Return only if Muse is still in front, the focus is in the input box,
+//   the box carries this request line exactly once (read back as above), and no key or mouse event came after its
+//   own last one.
+//   Neither way ever presses any other button, or the input box element itself (that opens the file picker).
 //
 // Output: one result line (see docs/adapters.md), then key=value lines for the record.
 
 ObjC.import('AppKit');
 ObjC.import('ApplicationServices');
 ObjC.import('CoreGraphics');
+// takes the text as UTF-16 bytes (the bridge does not pass a string as UniChar *)
+ObjC.bindFunction('CGEventKeyboardSetUnicodeString', ['void', ['void *', 'unsigned long', 'void *']]);
 
 var IDLE_BEFORE = 2.0;   // seconds without keyboard or mouse input before send takes the focus
 var LABELS = {
@@ -232,16 +246,157 @@ function writeFile(path, text) {
   $(text).writeToFileAtomicallyEncodingError(path, true, $.NSUTF8StringEncoding, null);
 }
 
-function send(id, file, mark, limit, dry, dir) {
+// ---- the key path: keyboard events posted to Muse's process (it stays where it is) ----
+
+// the window server's number for Muse's main window (0 if not found): the key events carry it, which made them land
+// every time in tests (without it, about 1 in 6 long events did not)
+function windowNumber(app, win) {
+  var x = num(win, 'AXPosition', 'x'), y = num(win, 'AXPosition', 'y'), w = num(win, 'AXSize', 'w'), h = num(win, 'AXSize', 'h');
+  if ([x, y, w, h].some(function (v) { return v === null; })) return 0;
+  var list = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(0, 0))) || [];
+  for (var i = 0; i < list.length; i++) {
+    var e = list[i], b = e.kCGWindowBounds;
+    if (e.kCGWindowOwnerPID !== app.pid || e.kCGWindowLayer !== 0 || !b) continue;
+    if (Math.abs(b.X - x) < 2 && Math.abs(b.Y - y) < 2 && Math.abs(b.Width - w) < 2 && Math.abs(b.Height - h) < 2) return e.kCGWindowNumber;
+  }
+  return 0;
+}
+// one key, down then up 30 ms later, carrying text (the text, not the key code, is what Muse's page takes), posted to
+// Muse's process only. code: the key code; flags: modifier flags (0: none, whatever the keyboard holds)
+var MOD_CMD = 0x100000, MOD_SHIFT = 0x20000;
+// when hio last posted a key: these events count in the system's idle time like the user's own keys do
+var lastPidKey = 0;
+function pidKey(pid, wid, code, text, flags) {
+  var d = $(text).dataUsingEncoding($.NSUTF16LittleEndianStringEncoding), n = Number(d.length) / 2, src = $.CGEventSourceCreate(-1);
+  [true, false].forEach(function (down) {
+    var e = $.CGEventCreateKeyboardEvent(src, code, down);
+    $.CGEventKeyboardSetUnicodeString(e, n, d.bytes);
+    $.CGEventSetFlags(e, flags || 0);
+    if (wid) $.CGEventSetIntegerValueField(e, 51, wid);   // the event's window number
+    $.CGEventPostToPid(pid, e);
+    lastPidKey = now();
+    if (down) delay(0.03);
+  });
+}
+function keyReturn(pid, wid) { pidKey(pid, wid, 36, '\r', 0); }
+function keyToEnd(pid, wid) { pidKey(pid, wid, 125, '', MOD_CMD); }                 // Cmd+Down
+function keySelectToStart(pid, wid) { pidKey(pid, wid, 126, '', MOD_CMD | MOD_SHIFT); }   // Shift+Cmd+Up
+function keyBackspace(pid, wid) { pidKey(pid, wid, 51, '\b', 0); }
+function webArea(win) {
+  var web = null;
+  (function walk(e, d) { if (web || d > 12) return; if (str(e, 'AXRole') === 'AXWebArea') { web = e; return; } arr(e, 'AXChildren').forEach(function (k) { walk(k, d + 1); }); })(win, 0);
+  return web;
+}
+function stringOfRange(web, range) {
+  var r = Ref();
+  if (!range || $.AXUIElementCopyParameterizedAttributeValue(web, $('AXStringForTextMarkerRange'), range, r) !== 0) return null;
+  try { var o = ObjC.unwrap(ObjC.castRefToObject(r[0])); return typeof o === 'string' ? o : null; } catch (x) { return null; }
+}
+function rectOf(v) {
+  if (!v) return null;
+  try { var m = /x:(-?[0-9.]+) y:(-?[0-9.]+) w:(-?[0-9.]+) h:(-?[0-9.]+)/.exec(ObjC.unwrap(v.description)); return m ? m.slice(1).map(parseFloat) : null; } catch (x) { return null; }
+}
+// io: the app for the key path in send-rules.js (keysSend, readBack, clearOwn, afterSwitchWait). The page's
+// selection (its text and bounds) is what proves the caret is in the input box before each key; its text is only
+// compared, never printed.
+function museIo(app, wid, win, mark) {
+  var web = webArea(win);
+  var one = function () { var c = composers(win); return c.length === 1 ? c[0] : null; };
+  return {
+    box: function () { var c = one(); return c ? boxState(c) : 'unknown'; },
+    boxFrame: function () {
+      var c = one(); if (!c) return null;
+      var f = [num(c, 'AXPosition', 'x'), num(c, 'AXPosition', 'y'), num(c, 'AXSize', 'w'), num(c, 'AXSize', 'h')];
+      return f.some(function (v) { return v === null; }) ? null : f;
+    },
+    selection: function () {
+      if (!web) return null;
+      var sel = attr(web, 'AXSelectedTextMarkerRange');
+      if (!sel) return null;
+      var r = Ref(), b = null;
+      if ($.AXUIElementCopyParameterizedAttributeValue(web, $('AXBoundsForTextMarkerRange'), sel, r) === 0) b = rectOf(ObjC.castRefToObject(r[0]));
+      return { text: stringOfRange(web, sel), bounds: b };
+    },
+    webFrame: function () {
+      if (!web) return null;
+      var f = [num(web, 'AXPosition', 'x'), num(web, 'AXPosition', 'y'), num(web, 'AXSize', 'w'), num(web, 'AXSize', 'h')];
+      return f.some(function (v) { return v === null; }) ? null : f;
+    },
+    // what the page shows lower than the box, other than the box and what contains it: role, subrole, child count,
+    // and frame only (no text). Messages count as the log's children, without looking inside them.
+    below: function () {
+      var c = one(); if (!web || !c) return null;
+      var bf = [num(c, 'AXPosition', 'x'), num(c, 'AXPosition', 'y'), num(c, 'AXSize', 'w'), num(c, 'AXSize', 'h')];
+      if (bf.some(function (v) { return v === null; })) return null;
+      var out = [], n = 0, over = false;
+      (function walk(e, d, inLog) {
+        if (over) return;
+        if (d > 30 || ++n > 5000) { over = true; return; }
+        if (isComposer(e)) return;
+        var f = [num(e, 'AXPosition', 'x'), num(e, 'AXPosition', 'y'), num(e, 'AXSize', 'w'), num(e, 'AXSize', 'h')];
+        var kids = arr(e, 'AXChildren');
+        if (e !== web && f.every(function (v) { return v !== null; }) && f[3] > 0 && f[1] + f[3] > bf[1] + bf[3] + 1) {
+          var contains = f[0] <= bf[0] && f[1] <= bf[1] && f[0] + f[2] >= bf[0] + bf[2] && f[1] + f[3] >= bf[1] + bf[3];
+          if (!contains) out.push({ role: str(e, 'AXRole'), subrole: str(e, 'AXSubrole'), kids: kids.length, frame: f });
+        }
+        if (inLog) return;
+        var log = str(e, 'AXSubrole') === 'AXApplicationLog';
+        kids.forEach(function (k) { walk(k, d + 1, log); });
+      })(web, 0, false);
+      return over ? null : out;   // too much to look at: no exception
+    },
+    frontmost: function () { return bool(app.ax, 'AXFrontmost'); },
+    type: function (t) { pidKey(app.pid, wid, 0, t, 0); },
+    selectToStart: function () { keySelectToStart(app.pid, wid); },
+    toEnd: function () { keyToEnd(app.pid, wid); },
+    backspace: function () { keyBackspace(app.pid, wid); },
+    pressReturn: function () { keyReturn(app.pid, wid); },
+    sleep: function (sec) { delay(sec); },
+    now: now,
+    mark: function (t) { writeFile(mark, t); }
+  };
+}
+// text fields other than the input box, and sheets, in Muse's main window: typed text could land in one of them
+function otherInputs(win) {
+  var n = arr(win, 'AXSheets').length, web = webArea(win);
+  if (web) {
+    var pred = $.NSDictionary.dictionaryWithDictionary({ AXSearchKey: 'AXTextFieldSearchKey', AXResultsLimit: 20, AXDirection: 'AXDirectionNext', AXVisibleOnly: false, AXImmediateDescendantsOnly: false });
+    var r = Ref();
+    if ($.AXUIElementCopyParameterizedAttributeValue(web, $('AXUIElementsForSearchPredicate'), pred, r) === 0) {
+      var a = ObjC.castRefToObject(r[0]); n += a && a.count ? Number(a.count) : 0;
+    } else n += 1;   // could not look: count it as one, so the key path is not used
+  }
+  return n;
+}
+// how many user messages carry this request line (-1 if it could not be counted); text is never printed
+function countRequest(win, tag, R) {
+  try {
+    var log = findLog(win);
+    if (!log || !tag) return -1;
+    var line = R.requestLine(tag), n = 0;
+    arr(log, 'AXChildren').forEach(function (e) {
+      var s = shallow(e, R);
+      if (s.kind !== 'user') return;
+      var lines = String(s.text || '').split(/\r?\n/);
+      for (var i = 0; i < lines.length; i++) if (lines[i].trim() === line) { n++; return; }
+    });
+    return n;
+  } catch (x) { return -1; }
+}
+
+function send(id, file, mark, limit, dry, dir, way) {
   var started = now();
-  var rulesSrc = readFile(dir + '/send-rules.js');
-  if (rulesSrc === null) return 'error:reader-missing';
-  var S = eval(rulesSrc + '\n;MuseSendRules');
+  var rulesSrc = readFile(dir + '/send-rules.js'), replySrc = readFile(dir + '/reply.js');
+  if (rulesSrc === null || replySrc === null) return 'error:reader-missing';
+  var S = eval(rulesSrc + '\n;MuseSendRules'), R = eval(replySrc + '\n;MuseReply');
+  if (way !== 'keys' && way !== 'paste') return 'error:send-mode';
   var msg = readFile(file);
   if (msg === null || msg === '') return 'error:message-unreadable';
+  var tagMatch = /^\[hio request ([A-Za-z0-9._-]+)\]$/.exec(msg.split(/\r?\n/)[0].trim()), tag = tagMatch ? tagMatch[1] : '';
   if (!$.AXIsProcessTrusted()) return 'error:accessibility';
   var app = museApp(id);
   if (!app) return 'error:app-not-running';
+  app.pid = app.proc.processIdentifier;
   var win = mainWindow(app);
   if (!win) return 'error:no-window';
   var c = composers(win);
@@ -250,9 +405,44 @@ function send(id, file, mark, limit, dry, dir) {
   var st = boxState(c[0]);
   if (st === 'working' || st === 'unknown') return 'busy:slow';
   if (st === 'text') return 'error:input-not-empty';
-  if (idle() < IDLE_BEFORE) return 'busy:user-active';
   // press only with time to spare, so the caller's time limit does not stop this right after the press
   var spare = Math.min(10, limit / 2);
+  var wid = windowNumber(app, win), lead = [];
+
+  var io = museIo(app, wid, win, mark);
+
+  if (way === 'keys') {
+    var why = S.keysBlocked({ box: st, message: msg, windowId: wid, otherInputs: otherInputs(win) }), k = null;
+    if (!why) {
+      try {
+        k = S.keysSend(io, { msg: msg, dry: dry, limit: limit, spare: spare, started: started });
+      } catch (e) {
+        if (readFile(mark) === 'pressing') return 'uncertain:script-error';
+        // nothing pressed: delete hio's own text, if it is there and exactly hio's (the rules prove each key)
+        try { var cl = S.clearOwn(io, msg); return cl === 'cleared' ? 'error:script-error' : S.keptCode(cl); } catch (x) { return 'error:keys-not-cleared'; }
+      }
+      if (!k.switched) {
+        if (k.pressed) k.fields.push(S.messagesField(waitCount(win, tag, R)));
+        return S.finish({ result: k.result, pressed: k.pressed, clipboard: 'not-used', front: 'not-needed', focusMs: null, extra: ['way=keys'].concat(k.fields) });
+      }
+      why = k.switched;
+    }
+    lead = ['way=paste-after-keys', 'switched=' + why];
+  } else lead = ['way=paste'];
+  // hio's own key events reset the system's idle time: count the user's idle time only from after them
+  if (lastPidKey) { var until = lastPidKey + IDLE_BEFORE + 0.1; while (now() < until) delay(0.1); }
+  if (lastPidKey) {
+    // the box must be empty again before anything is pasted (a late copy of the typed text, or someone's)
+    var late = S.afterSwitchWait(io, msg);
+    if (late) return late;
+  }
+  c = composers(win);
+  if (c.length !== 1) return c.length ? 'error:input-not-unique' : 'error:input-not-found';
+  if (bool(app.ax, 'AXFrontmost')) return 'busy:frontmost';
+  st = boxState(c[0]);
+  if (st === 'working' || st === 'unknown') return 'busy:slow';
+  if (st === 'text') return 'error:input-not-empty';
+  if (idle() < IDLE_BEFORE) return 'busy:user-active';
 
   var ws = $.NSWorkspace.sharedWorkspace, prev = ws.frontmostApplication;
   var prevId = prev && !prev.isNil() ? ObjC.unwrap(prev.bundleIdentifier) : '';
@@ -262,7 +452,7 @@ function send(id, file, mark, limit, dry, dir) {
   if (snapshot.before !== snapshot.after) return 'error:clipboard-changed';   // copied to while being saved
   if (!S.usableBoard(snapshot)) return 'error:clipboard-unsaveable';
   var src = $.CGEventSourceCreate(1), lastEvent = 0, tookFocus = 0, pressed = false;
-  var result = 'error:unexpected', fields = [];
+  var result = 'error:unexpected', fields = lead.slice();
   var userMoved = function () { return idle() + 0.05 < now() - lastEvent; };
   var focusedComposer = function () { var f = attr(app.ax, 'AXFocusedUIElement'); return !!f && isComposer(f); };
   var clear = function () {   // only while the focus is in the input box: select all of it, delete
@@ -301,9 +491,14 @@ function send(id, file, mark, limit, dry, dir) {
       // The press marker goes first, so that nothing but the last check stands between that check and Return. If
       // the check fails, the marker is emptied again: nothing was pressed.
       writeFile(mark, 'pressing');
+      // read the box back right before Return: this request line exactly once and no other (a late copy of text
+      // typed on the key path would make two); the box showing text is not enough
+      var rb = S.readBack(io, msg, focusedComposer);   // the proof here: Muse in front, accessibility focus in the box
+      var content = rb.proven === true && S.pasteMatches(rb.text, msg);
+      lastEvent = now();   // the read's own keys are not the user's
       var f = attr(app.ax, 'AXFocusedUIElement'), inBox = !!f && isComposer(f);
       var g = S.gate({
-        frontmost: bool(app.ax, 'AXFrontmost'), focusInBox: inBox, box: inBox ? boxState(f) : 'unknown',
+        frontmost: bool(app.ax, 'AXFrontmost'), focusInBox: inBox, box: inBox ? boxState(f) : 'unknown', content: content,
         elapsed: now() - started, limit: limit, spare: spare, sincePaste: now() - lastEvent, idle: idle()
       });
       if (g === 'press' && !dry) {
@@ -315,6 +510,7 @@ function send(id, file, mark, limit, dry, dir) {
         if (dry && g === 'press') return clear() ? 'error:dry-run' : 'error:dry-run-not-cleared';   // HIO_MUSE_DRY_RUN
         if (g === 'user-active') return clear() ? 'busy:user-active' : 'error:user-active-not-cleared';
         if (g === 'slow') return clear() ? 'busy:slow' : 'error:slow-not-cleared';
+        if (g === 'input-not-exact') return clear() ? 'error:input-not-exact' : 'error:input-not-exact-not-cleared';
         return clear() ? 'error:input-changed' : 'error:input-changed-not-cleared';
       }
       var gone = waitFor(function () { var d = composers(win); return d.length === 1 && boxState(d[0]) !== 'text'; }, 6);
@@ -339,8 +535,15 @@ function send(id, file, mark, limit, dry, dir) {
       front = waitFor(function () { return prevAx ? bool(prevAx, 'AXFrontmost') : false; }, 2) ? 'restored' : 'not-restored';
     } catch (e) { front = 'not-restored'; }
   }
+  if (pressed) { try { fields.push(S.messagesField(waitCount(win, tag, R))); } catch (e) { fields.push(S.messagesField(-1)); } }
   return S.finish({ result: result, pressed: pressed, clipboard: clipboard, front: front, extra: fields,
     focusMs: tookFocus ? (now() - tookFocus) * 1000 : null });
+}
+// after Return: wait up to 3 s for the request's message to show, then count it
+function waitCount(win, tag, R) {
+  var n = -1, end = now() + 3;
+  do { n = countRequest(win, tag, R); if (n >= 1) break; delay(0.25); } while (now() < end);
+  return n;
 }
 
 // ---- read ----
@@ -428,7 +631,7 @@ function run(argv) {
       case 'trusted': return $.AXIsProcessTrusted() ? 'trusted' : 'not-trusted';
       case 'status': return status(argv[1]);
       case 'preflight': return preflight(argv[1]);
-      case 'send': return send(argv[1], argv[2], argv[3], parseFloat(argv[4]) || 30, argv[5] === 'dry', argv[6]);
+      case 'send': return send(argv[1], argv[2], argv[3], parseFloat(argv[4]) || 30, argv[5] === 'dry', argv[6], argv[7]);
       case 'read': return read(argv[1], argv[2], argv[3]);
       default: return 'error:unknown-command';
     }

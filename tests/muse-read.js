@@ -24,7 +24,7 @@ const surrogateUser = (text) => T('사용자 메시지: ' + text);
 const surrogateAssistant = (text) => T('Assistant message: ' + text);
 
 const tag = 'r1-2';
-const req = R.requestLine(tag) + '\nPlease handle the one request below.\n--- request ---\nCompare APIs\n--- end of request ---';
+const req = R.requestLine(tag) + '\nPlease handle the one request below.\n=== request ===\nCompare APIs\n=== end of request ===';
 
 // the shallow pass muse.js makes: kind, and text for user messages only
 function shallow(items) { return items.map((n) => { const k = R.kind(n); return k === 'user' ? { kind: k, text: R.userText(n) } : { kind: k }; }); }

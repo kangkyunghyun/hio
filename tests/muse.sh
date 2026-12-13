@@ -7,7 +7,7 @@ a="$repo/adapters/muse/adapter.sh"
 h="$repo/bin/hio"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 export HIO_OSASCRIPT="$tmp/osa" HIO_OSA_TIMEOUT=3
-unset HIO_MUSE_MAIN_CHAT HAND_IT_OFF_MUSE_MAIN_CHAT
+unset HIO_MUSE_MAIN_CHAT HAND_IT_OFF_MUSE_MAIN_CHAT HIO_MUSE_SEND HAND_IT_OFF_MUSE_SEND
 pass=0
 ok() { pass=$((pass + 1)); }
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -58,21 +58,65 @@ for c in busy:slow busy:frontmost error:main-chat-off error:accessibility error:
          error:input-not-unique error:input-not-empty error:input-unreadable error:activate-failed error:focus-not-input error:paste-failed \
          error:input-changed error:clipboard-unsaveable error:clipboard-changed error:clipboard-write-failed error:clipboard-not-restored error:paste-failed-not-cleared error:input-changed-not-cleared \
          error:user-active-not-cleared error:slow-not-cleared error:message-unreadable error:script-error error:timeout \
-         error:duplicate-tag error:reply-split error:end-not-last error:reply-too-large error:reader-missing error:unexpected; do
+         error:duplicate-tag error:reply-split error:end-not-last error:reply-too-large error:reader-missing error:unexpected \
+         error:send-mode error:input-not-exact error:input-not-exact-not-cleared error:keys-not-cleared error:keys-unclear \
+         error:frontmost-not-cleared error:dry-run error:dry-run-not-cleared error:keys-text-kept error:keys-focus-lost \
+         error:keys-late; do
   [ -n "$("$a" explain "$c")" ] || fail "no explanation for $c"; ok
   [ -n "$("$a" explain "$c" read)" ] || fail "no read explanation for $c"; ok
 done
 "$a" explain error:no-window read | grep -q 'do not send it again' || fail "a read error must say not to send again"; ok
 
-# arguments: bundle id, message file, a press marker file, the time limit
+# arguments: bundle id, message file, a press marker file, the time limit, real or dry, the adapter folder, the way
+# (keys by default)
 : > "$tmp/calls"; osa 'send) echo sent ;;'; "$a" send /tmp/msg >/dev/null
-grep -qE '^send com.meta.endo /tmp/msg /.+ 3 real /.+/adapters/muse$' "$tmp/calls" || fail "send arguments: $(cat "$tmp/calls")"; ok
+grep -qE '^send com.meta.endo /tmp/msg /.+ 3 real /.+/adapters/muse keys$' "$tmp/calls" || fail "send arguments: $(cat "$tmp/calls")"; ok
 : > "$tmp/calls"; HIO_MUSE_DRY_RUN=1 "$a" send /tmp/msg >/dev/null
-grep -qE ' 3 dry /.+/adapters/muse$' "$tmp/calls" || fail "dry-run arguments: $(cat "$tmp/calls")"; ok
+grep -qE ' 3 dry /.+/adapters/muse keys$' "$tmp/calls" || fail "dry-run arguments: $(cat "$tmp/calls")"; ok
+# keys when not set, or set to keys
+: > "$tmp/calls"; ( unset HIO_MUSE_SEND; "$a" send /tmp/msg >/dev/null )
+grep -qE ' real /.+/adapters/muse keys$' "$tmp/calls" || fail "HIO_MUSE_SEND not set should send by keys: $(cat "$tmp/calls")"; ok
+: > "$tmp/calls"; HIO_MUSE_SEND="keys" "$a" send /tmp/msg >/dev/null
+grep -qE ' real /.+/adapters/muse keys$' "$tmp/calls" || fail "HIO_MUSE_SEND=keys: $(cat "$tmp/calls")"; ok
+: > "$tmp/calls"; HIO_MUSE_SEND="paste" "$a" send /tmp/msg >/dev/null
+grep -qE ' real /.+/adapters/muse paste$' "$tmp/calls" || fail "HIO_MUSE_SEND=paste: $(cat "$tmp/calls")"; ok
+# only exactly keys or paste: anything else refuses before Muse is touched, and preflight says so
+: > "$tmp/calls"
+for v in '' KEYS Keys PASTE 1 true ' keys' 'paste ' ax; do
+  [ "$(HIO_MUSE_SEND="$v" "$a" send /tmp/msg)" = error:send-mode ] || fail "HIO_MUSE_SEND='$v' must refuse"; ok
+  grep -q '^fail send-mode ' <<<"$(HIO_MUSE_SEND="$v" "$a" preflight)" || fail "preflight with HIO_MUSE_SEND='$v'"; ok
+done
+[ ! -s "$tmp/calls" ] || fail "Muse was touched with a refused HIO_MUSE_SEND: $(cat "$tmp/calls")"; ok
+"$a" explain error:send-mode | grep -q 'neither keys nor paste' || fail "explain send-mode"; ok
+osa 'preflight) printf "ok installed\n" ;;'
+grep -qx 'ok send-mode (keys)' <<<"$("$a" preflight)" || fail "preflight names the send way: $("$a" preflight)"; ok
+grep -qx 'ok send-mode (paste)' <<<"$(HIO_MUSE_SEND="paste" "$a" preflight)" || fail "preflight with paste"; ok
+# an empty value is refused, and the explanation says so; the new answers say whether text may be left in the box
+"$a" explain error:send-mode | grep -q 'empty value is refused' || fail "explain send-mode names the empty value"; ok
+"$a" explain error:keys-text-kept | grep -q 'did not delete it and sent nothing' || fail "explain keys-text-kept"; ok
+"$a" explain error:keys-focus-lost | grep -q 'pressed no more keys and sent nothing' || fail "explain keys-focus-lost"; ok
+"$a" explain error:keys-late | grep -q 'deleted it and sent nothing' || fail "explain keys-late"; ok
+for c in keys-text-kept keys-focus-lost keys-late; do
+  osa "send) echo error:$c ;;"
+  [ "$("$a" send x)" = "error:$c" ] || fail "send passes error:$c on"; ok
+done
 # record lines after sent are passed on; anything else is not
 osa "send) printf 'sent\nby=input-cleared\nclipboard=restored\nfront=restored\nfocus-ms=900\nnoise line\n' ;;"
 out=$("$a" send x)
 [ "$out" = "$(printf 'sent\nby=input-cleared\nclipboard=restored\nfront=restored\nfocus-ms=900')" ] || fail "send record lines: $out"; ok
+# the key path's record: the way, how long typing took, and how many messages carry the request line
+osa "send) printf 'sent\nway=keys\ntype-ms=212\nby=input-cleared\nmessages=1\n' ;;"
+[ "$("$a" send x)" = "$(printf 'sent\nway=keys\ntype-ms=212\nby=input-cleared\nmessages=1')" ] || fail "key path record: $("$a" send x)"; ok
+# a switch to paste in the same attempt: the way, why, and the paste record
+osa "send) printf 'sent\nway=paste-after-keys\nswitched=no-text\nbox-height=58-from-58\nby=input-cleared\nmessages=1\nclipboard=restored\nfront=restored\nfocus-ms=1500\n' ;;"
+out=$("$a" send x)
+grep -qx 'way=paste-after-keys' <<<"$out" && grep -qx 'switched=no-text' <<<"$out" && grep -qx 'focus-ms=1500' <<<"$out" || fail "switch record: $out"; ok
+# a field with characters outside a-z, 0-9, - is dropped (no text can come through a field)
+osa "send) printf 'sent\nway=keys\nswitched=Some Text\nmessages=1\n' ;;"
+! grep -q '^switched=' <<<"$("$a" send x)" || fail "a field with text must be dropped"; ok
+# errors that are not sent keep their fields off the answer (standard error only)
+osa "send) printf 'error:input-not-exact\nway=paste-after-keys\nswitched=not-exact\n' ;;"
+[ "$("$a" send x 2>/dev/null)" = error:input-not-exact ] || fail "error answer is one line"; ok
 # after the press marker is written, every failure is uncertain; before it, errors stay errors
 osa "send) printf pressing > \"\$3\"; echo error:script-error ;;"
 [ "$("$a" send x | head -n 1)" = uncertain:script-error ] || fail "error after press should be uncertain"; ok
@@ -97,13 +141,14 @@ osa "read) echo 'error -1719' ;; trusted) echo not-trusted ;;"
 work="$tmp/work"; mkdir -p "$work"
 osa "preflight) printf 'ok installed\nok running\nok accessibility\nok window\nok input\nok messages\n' ;;
 status) printf 'ready\nfrontmost=no\ninput=empty\n' ;;
-send) cp \"\$2\" \"$tmp/sent-message\"; printf 'sent\nby=input-cleared\nclipboard=restored\nfront=restored\nfocus-ms=812\n' ;;
+send) cp \"\$2\" \"$tmp/sent-message\"; printf 'sent\nway=paste-after-keys\nswitched=no-text\nby=input-cleared\nmessages=1\nclipboard=restored\nfront=restored\nfocus-ms=812\n' ;;
 read) printf 'reply\tskipped=1\tsource=drawn\n[result:%s]\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n[end:%s]\n' \"\$2\" \"\$2\" ;;"
 out=$(printf 'Compare two public APIs.\n' | HIO_WORKDIR="$work" HIO_CONFIG=/dev/null "$h" ask q1 30 1 --app muse 2>"$tmp/err") || fail "ask failed: $(cat "$tmp/err")"
 [ "$(cat "$work/outbox/q1.md")" = "$(printf '| a | b |\n| --- | --- |\n| 1 | 2 |')" ] || fail "ask result: $out"; ok
 grep -qF '| 1 | 2 |' <<<"$out" || fail "ask prints the result: $out"; ok
 head -n 1 "$tmp/sent-message" | grep -qx '\[hio request q1-1\]' || fail "the message starts with the request line"; ok
 grep -qx 'clipboard=restored' "$work/outbox/q1.sent" && grep -qx 'focus-ms=812' "$work/outbox/q1.sent" || fail "record: $(cat "$work/outbox/q1.sent")"; ok
+grep -qx 'way=paste-after-keys' "$work/outbox/q1.sent" && grep -qx 'switched=no-text' "$work/outbox/q1.sent" && grep -qx 'messages=1' "$work/outbox/q1.sent" || fail "record keeps the way: $(cat "$work/outbox/q1.sent")"; ok
 grep -qx 'source=drawn' "$work/outbox/q1.read" || fail "read record: $(cat "$work/outbox/q1.read")"; ok
 # post only (hand it over without waiting): sent, and nothing read
 : > "$tmp/calls"
