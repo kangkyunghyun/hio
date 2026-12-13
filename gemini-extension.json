@@ -1,6 +1,6 @@
 {
   "name": "hio",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Unofficial. Hand a task to an agent app on this Mac (Claude Duet now) and bring back its reply. macOS only.",
   "contextFileName": "GEMINI.md"
 }
