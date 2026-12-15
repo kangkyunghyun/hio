@@ -8,6 +8,7 @@ When you change README.md, change README.ko.md in the same commit (see AGENTS.md
 
 ### Fixed
 
+- Sending to Muse brought it to the front again on current Muse builds. The page's text-field search also returns the new text-area input box, so the box counted as another input and every send switched from background keys to paste. The box is now left out of that count, and send gives the text area the focus inside Muse (`AXFocused`) before typing in the background; paste stays the fallback.
 - `hio check --app muse` found no input box on current Muse builds. Muse's input box is now a text area inside the page, and that text area does not report `AXEditable`; an editable value (`AXValue` can be set) now counts too. The older button-shaped box is still found. If more than one box matches, check still reports it as not unique. The finder lives in `adapters/muse/composer.js` and is tested on made-up trees (`tests/muse-composer.js`).
 
 ### Changed

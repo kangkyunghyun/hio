@@ -10,8 +10,9 @@
 // - Reading uses the accessibility tree only: no click, no key, no scrolling, and Muse stays where it is. Only the
 //   user message carrying this attempt's request line and what comes after it are read (reply.js); everything before
 //   it is skipped, and no text of other messages is ever printed.
-// - Sending cannot be done through accessibility: Muse's input box and Send button sit inside an element the
-//   accessibility tree shows as one button, with nothing inside. Two ways (HIO_MUSE_SEND, see send-rules.js):
+// - Sending is not done through accessibility: older Muse shows its input box and Send button as one button with
+//   nothing inside; current Muse shows a text area, which send only gives the focus inside the page (AXFocused, when
+//   it does not have it; this does not bring Muse to the front). Two ways (HIO_MUSE_SEND, see send-rules.js):
 //   keys (the default): Muse stays where it is. The whole message goes to Muse's process as one keyboard event
 //   carrying the text (CGEventPostToPid; nothing reaches the app in front, the pointer and the clipboard are not
 //   used). It lands only if the box already has the focus inside Muse's page. Before each key, the page's selection
@@ -363,17 +364,29 @@ function museIo(app, wid, win, mark) {
     mark: function (t) { writeFile(mark, t); }
   };
 }
-// text fields other than the input box, and sheets, in Muse's main window: typed text could land in one of them
-function otherInputs(win) {
-  var n = arr(win, 'AXSheets').length, web = webArea(win);
+// text fields other than the input box, and sheets, in Muse's main window: typed text could land in one of them.
+// The box itself (a text area on current Muse) is found by the page's text-field search too, so it is left out.
+function otherInputs(win, box) {
+  var sheets = arr(win, 'AXSheets').length, web = webArea(win), fields = [];
   if (web) {
     var pred = $.NSDictionary.dictionaryWithDictionary({ AXSearchKey: 'AXTextFieldSearchKey', AXResultsLimit: 20, AXDirection: 'AXDirectionNext', AXVisibleOnly: false, AXImmediateDescendantsOnly: false });
     var r = Ref();
     if ($.AXUIElementCopyParameterizedAttributeValue(web, $('AXUIElementsForSearchPredicate'), pred, r) === 0) {
-      var a = ObjC.castRefToObject(r[0]); n += a && a.count ? Number(a.count) : 0;
-    } else n += 1;   // could not look: count it as one, so the key path is not used
+      var a = ObjC.castRefToObject(r[0]), n = a && a.count ? Number(a.count) : 0;
+      for (var i = 0; i < n; i++) fields.push(a.objectAtIndex(i));
+    } else fields = null;   // could not look: counted as one, so the key path is not used
   }
-  return n;
+  return MC.otherInputCount(sheets, fields, function (f) { return !!box && $.CFEqual(f, box); });
+}
+// Give the text area the focus inside Muse's page through accessibility (AXFocused), which does not bring Muse to
+// the front, so the key path can type into it. -> 'kept' (already focused), 'set', 'not-set', or 'none' (not a
+// text area). Whether the caret really is in the box is still proven by the key path before any key.
+function focusBox(app, box) {
+  var ta = isTextAreaComposer(box);
+  if (!MC.needsFocus(ta, bool(box, 'AXFocused'))) return ta ? 'kept' : 'none';
+  if ($.AXUIElementSetAttributeValue(box, $('AXFocused'), $.NSNumber.numberWithBool(true)) !== 0) return 'not-set';
+  delay(0.3);
+  return bool(box, 'AXFocused') ? 'set' : 'not-set';
 }
 // how many user messages carry this request line (-1 if it could not be counted); text is never printed
 function countRequest(win, tag, R) {
@@ -419,8 +432,11 @@ function send(id, file, mark, limit, dry, dir, way) {
   var io = museIo(app, wid, win, mark);
 
   if (way === 'keys') {
-    var why = S.keysBlocked({ box: st, message: msg, windowId: wid, otherInputs: otherInputs(win) }), k = null;
+    var why = S.keysBlocked({ box: st, message: msg, windowId: wid, otherInputs: otherInputs(win, c[0]) }), k = null;
     if (!why) {
+      var focus = focusBox(app, c[0]);
+      lead = ['focus=' + focus];
+      if (bool(app.ax, 'AXFrontmost')) return 'busy:frontmost';   // Muse came to the front: nothing typed
       try {
         k = S.keysSend(io, { msg: msg, dry: dry, limit: limit, spare: spare, started: started });
       } catch (e) {
@@ -430,11 +446,11 @@ function send(id, file, mark, limit, dry, dir, way) {
       }
       if (!k.switched) {
         if (k.pressed) k.fields.push(S.messagesField(waitCount(win, tag, R)));
-        return S.finish({ result: k.result, pressed: k.pressed, clipboard: 'not-used', front: 'not-needed', focusMs: null, extra: ['way=keys'].concat(k.fields) });
+        return S.finish({ result: k.result, pressed: k.pressed, clipboard: 'not-used', front: 'not-needed', focusMs: null, extra: ['way=keys'].concat(lead, k.fields) });
       }
       why = k.switched;
     }
-    lead = ['way=paste-after-keys', 'switched=' + why];
+    lead = ['way=paste-after-keys', 'switched=' + why].concat(lead);
   } else lead = ['way=paste'];
   // hio's own key events reset the system's idle time: count the user's idle time only from after them
   if (lastPidKey) { var until = lastPidKey + IDLE_BEFORE + 0.1; while (now() < until) delay(0.1); }

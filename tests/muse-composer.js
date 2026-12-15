@@ -58,6 +58,20 @@ ok(!C.isComposer(n('AXButton'), io), 'a plain button is not the box');
 ok(C.textAreaState('') === 'empty' && C.textAreaState('x') === 'text', 'value state');
 ok(C.textAreaState(null) === 'unknown' && C.textAreaState(undefined) === 'unknown', 'missing value is unknown');
 ok(C.textAreaKnown('Ask Muse') && !C.textAreaKnown('') && !C.textAreaKnown(null), 'placeholder present');
+// other inputs: the page's text-field search returns the text-area box itself, which must not count (it did, so
+// every send took the paste way and brought Muse to the front)
+const box = textarea(), other = n('AXTextField');
+const isBox = f => f === box;
+ok(C.otherInputCount(0, [box], isBox) === 0, 'the box found by the text-field search is not another input');
+ok(C.otherInputCount(0, [], isBox) === 0, 'no text fields: none');
+ok(C.otherInputCount(0, [box, other], isBox) === 1, 'a real second text field still counts');
+ok(C.otherInputCount(1, [box], isBox) === 1, 'a sheet still counts');
+ok(C.otherInputCount(0, null, isBox) === 1, 'a page that could not be searched counts as one');
+ok(C.otherInputCount(0, [textarea()], isBox) === 1, 'another text area (not the box) counts');
+// focus: only the text area, only when it does not already have it; the legacy button is never focused
+ok(C.needsFocus(true, false) && C.needsFocus(true, undefined), 'text area without focus gets it');
+ok(!C.needsFocus(true, true), 'text area that has the focus is left alone');
+ok(!C.needsFocus(false, false), 'the legacy button is never focused');
 
 if (failed) { console.error(failed + ' failed'); process.exit(1); }
 console.log('muse composer finder: ok');

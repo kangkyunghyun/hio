@@ -37,6 +37,16 @@ var MuseComposer = (function () {
     return value.length ? 'text' : 'empty';
   }
   function textAreaKnown(placeholder) { return typeof placeholder === 'string' && placeholder.length > 0; }
-  return { isLegacy: isLegacy, isTextArea: isTextArea, isComposer: isComposer, find: find, textAreaState: textAreaState, textAreaKnown: textAreaKnown };
+  // how many places other than the input box typed text could land in: sheets, plus the page's text fields that are
+  // not the box itself (the current box is a text area, so the page's text-field search returns it too). fields is
+  // null when the page could not be searched: counted as one, so the key path is not used.
+  function otherInputCount(sheets, fields, isBox) {
+    if (fields === null) return sheets + 1;
+    return sheets + fields.filter(function (f) { return !isBox(f); }).length;
+  }
+  // whether send gives the text area the focus inside Muse (AXFocused) before the key path: only for the text area,
+  // only when it does not report the focus already. The legacy button is never focused (pressing it opens a picker).
+  function needsFocus(textArea, focused) { return textArea === true && focused !== true; }
+  return { otherInputCount: otherInputCount, needsFocus: needsFocus, isLegacy: isLegacy, isTextArea: isTextArea, isComposer: isComposer, find: find, textAreaState: textAreaState, textAreaKnown: textAreaKnown };
 })();
 if (typeof module !== 'undefined') module.exports = MuseComposer;
