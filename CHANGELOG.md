@@ -6,6 +6,10 @@ When you change README.md, change README.ko.md in the same commit (see AGENTS.md
 
 ## Unreleased
 
+### Fixed
+
+- `hio check --app muse` found no input box on current Muse builds. Muse's input box is now a text area inside the page, and that text area does not report `AXEditable`; an editable value (`AXValue` can be set) now counts too. The older button-shaped box is still found. If more than one box matches, check still reports it as not unique. The finder lives in `adapters/muse/composer.js` and is tested on made-up trees (`tests/muse-composer.js`).
+
 ### Changed
 
 - Muse and Pickle no longer need a setting when a request names them. A command with `--app muse` or `--app pickle` on its command line (what a coding agent runs when you say "ask Muse" or "hand this to Pickle") may type into and read that app's main chat for that one request, and `hio wait <id>` reads its reply without `--app`. `HIO_MUSE_MAIN_CHAT=yes` and `HIO_PICKLE_MAIN_CHAT=yes` still allow every request, as before. A request that names no app still goes to `HIO_APP`, else Duet, and `HIO_APP=muse` or `HIO_APP=pickle` alone still does not allow the main chat. The adapter learns that it was named from `HIO_NAMED_APP`, which the core sets only from its own command line and never takes from the environment or the config file.

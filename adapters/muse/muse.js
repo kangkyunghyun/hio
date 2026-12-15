@@ -86,21 +86,21 @@ function mainWindow(app) {
   var w = arr(app.ax, 'AXWindows').filter(function (x) { return str(x, 'AXIdentifier') === 'hatch-full'; });
   return w.length === 1 ? w[0] : null;
 }
-function isComposer(e) {
-  var c = classes(e);
-  return str(e, 'AXRole') === 'AXButton' && c.indexOf('rounded-32') >= 0 && c.indexOf('backdrop-blur-elevation-01') >= 0 && c.indexOf('cursor-text') >= 0;
-}
+// which element is the input box: composer.js, loaded by run() from muse.js's own folder
+var MC = null;
+function settable(e, n) { var r = Ref(); return $.AXUIElementIsAttributeSettable(e, $(n), r) === 0 && r[0] === true; }
+var AXIO = {
+  role: function (e) { return str(e, 'AXRole'); },
+  subrole: function (e) { return str(e, 'AXSubrole'); },
+  classes: classes,
+  editable: function (e) { return bool(e, 'AXEditable'); },
+  valueSettable: function (e) { return settable(e, 'AXValue'); },
+  children: function (e) { return arr(e, 'AXChildren'); }
+};
+function isTextAreaComposer(e) { return MC.isTextArea(e, AXIO); }
+function isComposer(e) { return MC.isComposer(e, AXIO); }
 // every input box outside the message log (the log is never searched)
-function composers(win) {
-  var hits = [];
-  (function walk(e, d) {
-    if (d > 25) return;
-    if (str(e, 'AXSubrole') === 'AXApplicationLog') return;
-    if (isComposer(e)) { hits.push(e); return; }
-    arr(e, 'AXChildren').forEach(function (k) { walk(k, d + 1); });
-  })(win, 0);
-  return hits;
-}
+function composers(win) { return MC.find(win, AXIO); }
 // the title ends with one of these labels, after any kind of white space (Muse does not join labels with a plain space)
 function endsWithAny(s, list) {
   for (var i = 0; i < list.length; i++) {
@@ -113,6 +113,12 @@ function endsWithAny(s, list) {
 // what the input box shows, from its accessibility title (its labels, never its text): empty when the last label is
 // Attach file, text when Send shows, working while Muse answers (Stop shows), unknown otherwise
 function boxState(c) {
+  if (isTextAreaComposer(c)) {
+    var v = attr(c, 'AXValue');
+    if (!v) return 'unknown';
+    var value; try { value = ObjC.unwrap(v); } catch (x) { return 'unknown'; }
+    return MC.textAreaState(value);
+  }
   var t = str(c, 'AXTitle').trim();
   if (endsWithAny(t, LABELS.stop)) return 'working';
   if (endsWithAny(t, LABELS.send)) return 'text';
@@ -121,6 +127,7 @@ function boxState(c) {
 }
 // whether the input box's labels are in a language this adapter knows (any of its known labels shows up)
 function knownLanguage(c) {
+  if (isTextAreaComposer(c)) return MC.textAreaKnown(str(c, 'AXPlaceholderValue'));
   var t = str(c, 'AXTitle'), all = LABELS.attach.concat(LABELS.send, LABELS.stop);
   for (var i = 0; i < all.length; i++) if (t.indexOf(all[i]) >= 0) return true;
   return false;
@@ -625,8 +632,23 @@ function read(id, tag, dir) {
   return 'error:' + r.code + fieldText;
 }
 
+// the folder muse.js runs from (osascript's arguments carry the script path)
+function scriptDir() {
+  var a = $.NSProcessInfo.processInfo.arguments;
+  for (var i = 0; i < a.count; i++) {
+    var s = ObjC.unwrap(a.objectAtIndex(i));
+    if (typeof s === 'string' && /(^|\/)muse\.js$/.test(s)) return s.replace(/\/?muse\.js$/, '') || '.';
+  }
+  return null;
+}
+
 function run(argv) {
   try {
+    if (argv[0] !== 'trusted') {
+      var dir = scriptDir(), src = dir ? readFile(dir + '/composer.js') : null;
+      if (!src) return 'error:script-error';
+      MC = eval(src + '\n;MuseComposer');
+    }
     switch (argv[0]) {
       case 'trusted': return $.AXIsProcessTrusted() ? 'trusted' : 'not-trusted';
       case 'status': return status(argv[1]);
