@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "hio",
+  "description": "Hand a task from your coding agent to a personal agent app on macOS and bring back its reply.",
+  "repository": "https://github.com/kangkyunghyun/hio",
+  "license": "MIT",
+  "keywords": ["delegation", "macos", "agent-apps", "claude-duet"]
+}

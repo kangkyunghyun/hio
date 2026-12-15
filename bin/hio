@@ -10,6 +10,9 @@
 #   HIO_CONFIG     config file with KEY=VALUE lines (never run)     default ~/.config/hio/config
 #   HIO_MAX_IMAGE_BYTES  largest base64 image saved from a reply      default 524288
 #   HIO_<APP>_*    adapter settings, for example HIO_DUET_CHANNEL
+# HIO_NAMED_APP is not a setting: the core gives it to the adapter, set to the app's name only when this command line
+# named the app with --app (or the request being read was sent that way), and empty otherwise. A value in the
+# environment or the config file is always dropped. Muse and Pickle take it as the user's consent for that one call.
 #
 # Files in the work folder:
 #   inbox/<id>.md        request
@@ -82,6 +85,8 @@ load_config() { # load_config <prefix>: lines named <prefix>_*, exported as HIO_
   done < "$CONFIG"
 }
 if [ -f "$CONFIG" ]; then load_config "$VAR"; load_config "$OLD_VAR"; fi
+unset "${VAR}_NAMED_APP"   # the core's own signal to the adapter, never taken from the environment or the config file
+NAMED=""                   # the app named with --app on this command line (see adapter)
 setting() { local k="${VAR}_$1"; printf '%s' "${!k:-$2}"; }
 wd_env="${VAR}_WORKDIR"
 if [ -n "${!wd_env:-}" ]; then WORKDIR=${!wd_env}
@@ -113,7 +118,10 @@ use_app() { # use_app <name>: select a bundled adapter
   bundled "$1" || die "unknown app \"$1\". Available: $(apps | paste -sd, -)"
   APP=$1; ADAPTER="$ADAPTERS/$1/adapter.sh"
 }
-adapter() { "$ADAPTER" "$@" 2>&1 || true; }
+# adapter <args...>: run the selected adapter. It gets HIO_NAMED_APP=<app> only if --app named this app on the command
+# line (or wait reads a request sent that way); otherwise it gets it empty.
+# A subshell exports it, not env NAME=value: env would take an adapter path with "=" in it for one more assignment.
+adapter() { local n=""; [ "$NAMED" != "$APP" ] || n=$APP; (export "${VAR}_NAMED_APP=$n"; exec "$ADAPTER" "$@") 2>&1 || true; }
 
 explain() { # explain <result code>: print the adapter's next step and exit 2
   local m; m=$(adapter explain "$1" | head -n 1)
@@ -142,7 +150,7 @@ PREFLIGHT_TTL=$(setting PREFLIGHT_TTL 600)
 preflight_file() { echo "$WORKDIR/.preflight-$APP"; }
 preflight_key() {
   local up; up=$(printf '%s' "$APP" | tr 'a-z-' 'A-Z_')
-  printf '%s %s %s' "$(version)" "$APP" "$(env | grep "^${VAR}_${up}_" | LC_ALL=C sort | cksum | cut -d' ' -f1)"
+  printf '%s %s %s %s' "$(version)" "$APP" "$(env | grep "^${VAR}_${up}_" | LC_ALL=C sort | cksum | cut -d' ' -f1)" "named=$([ "$NAMED" != "$APP" ] || echo yes)"
 }
 forget_preflight() { [ -z "$ADAPTER" ] || rm -f "$(preflight_file)"; }
 preflight() { # preflight [show]: return when the app is ready; otherwise print the guide and exit 6
@@ -269,7 +277,9 @@ scratch=$(mktemp -d)
 trap 'release; rm -rf "$scratch"' EXIT
 
 record_sent() { # record_sent <id> <tag> [uncertain [answer]]: the id now counts as sent; the reservation is no longer needed
-  { printf 'sent=%s\napp=%s\ntag=%s\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "$APP" "$2"; [ -z "${3:-}" ] || printf 'uncertain=1\nanswer=%s\n' "${4:-}"; } > "$OUT/$1.sent"
+  # named=yes: --app named the app for this send, so wait may read the reply from that app without --app
+  { printf 'sent=%s\napp=%s\ntag=%s\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "$APP" "$2"; [ "$NAMED" != "$APP" ] || echo named=yes
+    [ -z "${3:-}" ] || printf 'uncertain=1\nanswer=%s\n' "${4:-}"; } > "$OUT/$1.sent"
   release; hint=""
 }
 
@@ -295,7 +305,7 @@ post() { # post <id>: send inbox/<id>.md through the selected app
   full=$(send_checked "$msg"); r=${full%%$'\n'*}
   # key=value lines after the result are kept in the record (for example by=input-cleared, what showed that it went
   # out; Muse adds whether the clipboard and the front app came back). The core's own keys are never taken from them.
-  extra=$(printf '%s\n' "$full" | sed 1d | grep -E '^[a-z][a-z-]*=[a-z0-9-]+$' | grep -vE '^(sent|app|tag|uncertain|answer)=' | head -n 8 || true)
+  extra=$(printf '%s\n' "$full" | sed 1d | grep -E '^[a-z][a-z-]*=[a-z0-9-]+$' | grep -vE '^(sent|app|tag|named|uncertain|answer)=' | head -n 8 || true)
   case $r in
     sent)
       by=$(printf '%s\n' "$extra" | sed -n 's/^by=\([a-z-]*\)$/\1/p' | head -n 1)
@@ -565,6 +575,8 @@ wait_id() { # wait <id> [limit] [interval]: 0 done, 1 failed, 3 timeout, 4 done 
   local id=$1 limit=${2:-1800} every=${3:-15} start left app told="" m
   valid_id "$id"; start=$(date +%s)
   app=$(sent_field "$id" app); [ -z "$app" ] || use_app "$app"   # read from the app it was sent to
+  # sent with --app naming the app: reading its reply needs no setting. Only with the app it was sent to on record
+  [ -z "$app" ] || [ "$(sent_field "$id" named)" != yes ] || NAMED=$APP
   [ "$(state "$id")" != sent ] || preflight   # only reading from the app needs it set up
   while :; do
     case $(state "$id") in
@@ -772,8 +784,8 @@ EOF
 args=()
 while [ $# -gt 0 ]; do
   case $1 in
-    --app) [ $# -ge 2 ] || die "--app needs a value"; APP=$2; shift 2 ;;
-    --app=*) APP=${1#--app=}; shift ;;
+    --app) [ $# -ge 2 ] || die "--app needs a value"; APP=$2; NAMED=$2; shift 2 ;;
+    --app=*) APP=${1#--app=}; NAMED=$APP; shift ;;
     *) args+=("$1"); shift ;;
   esac
 done

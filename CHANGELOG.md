@@ -6,6 +6,10 @@ When you change README.md, change README.ko.md in the same commit (see AGENTS.md
 
 ## Unreleased
 
+### Changed
+
+- Muse and Pickle no longer need a setting when a request names them. A command with `--app muse` or `--app pickle` on its command line (what a coding agent runs when you say "ask Muse" or "hand this to Pickle") may type into and read that app's main chat for that one request, and `hio wait <id>` reads its reply without `--app`. `HIO_MUSE_MAIN_CHAT=yes` and `HIO_PICKLE_MAIN_CHAT=yes` still allow every request, as before. A request that names no app still goes to `HIO_APP`, else Duet, and `HIO_APP=muse` or `HIO_APP=pickle` alone still does not allow the main chat. The adapter learns that it was named from `HIO_NAMED_APP`, which the core sets only from its own command line and never takes from the environment or the config file.
+
 ## 0.3.2 (2026-12-13)
 
 ### Changed
