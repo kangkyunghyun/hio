@@ -334,6 +334,17 @@ echo x | "$h" new nm2 >/dev/null; HIO_APP=named "$h" post nm2 2>/dev/null || fai
 # --app names only that app: an id sent to another app is read without the name
 echo x | "$h" new nm3 >/dev/null; HIO_APP=named "$h" post nm3 2>/dev/null || fail "post nm3"
 : > "$tmp/named"; "$h" wait nm3 5 1 --app fake >/dev/null 2>&1 || fail "wait nm3"; [ "$(seen)" = "named=" ] || fail "wait nm3 --app fake: $(seen)"; ok
+# a record with named=yes but no app line names nothing: wait reads from HIO_APP without the name
+echo x | "$h" new nm4 >/dev/null; HIO_APP=named "$h" post nm4 2>/dev/null || fail "post nm4"
+grep -v '^app=' "$W/outbox/nm4.sent" > "$tmp/nm4.sent"; echo named=yes >> "$tmp/nm4.sent"; mv "$tmp/nm4.sent" "$W/outbox/nm4.sent"
+: > "$tmp/named"; HIO_APP=named "$h" wait nm4 5 1 >/dev/null 2>&1 || fail "wait nm4"; [ "$(seen)" = "named=" ] || fail "named=yes without app: $(seen)"; ok
+# an install folder with "=" in its path still runs the adapter (and passes the name)
+mkdir -p "$tmp/p=q"; cp -R "$tmp/skill" "$tmp/p=q/"
+: > "$tmp/named"; set +e; out=$("$tmp/p=q/skill/bin/hio" check --app named 2>&1); code=$?; set -e
+[ "$code" = 0 ] && grep -q 'app: named (Named app)' <<<"$out" && [ "$(seen)" = "named=named" ] || fail "path with '=': $code $out $(seen)"; ok
+: > "$tmp/named"; set +e; out=$(HIO_APP=named "$tmp/p=q/skill/bin/hio" check 2>&1); code=$?; set -e
+[ "$code" = 0 ] && [ "$(seen)" = "named=" ] || fail "path with '=', not named: $code $out $(seen)"; ok
+rm -rf "$tmp/p=q"
 rm -rf "$A/named"
 
 # setup checks (preflight): check shows every line; a failure stops every command before anything is sent

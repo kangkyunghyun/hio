@@ -120,7 +120,8 @@ use_app() { # use_app <name>: select a bundled adapter
 }
 # adapter <args...>: run the selected adapter. It gets HIO_NAMED_APP=<app> only if --app named this app on the command
 # line (or wait reads a request sent that way); otherwise it gets it empty.
-adapter() { local n=""; [ "$NAMED" != "$APP" ] || n=$APP; env "${VAR}_NAMED_APP=$n" "$ADAPTER" "$@" 2>&1 || true; }
+# A subshell exports it, not env NAME=value: env would take an adapter path with "=" in it for one more assignment.
+adapter() { local n=""; [ "$NAMED" != "$APP" ] || n=$APP; (export "${VAR}_NAMED_APP=$n"; exec "$ADAPTER" "$@") 2>&1 || true; }
 
 explain() { # explain <result code>: print the adapter's next step and exit 2
   local m; m=$(adapter explain "$1" | head -n 1)
@@ -574,7 +575,8 @@ wait_id() { # wait <id> [limit] [interval]: 0 done, 1 failed, 3 timeout, 4 done 
   local id=$1 limit=${2:-1800} every=${3:-15} start left app told="" m
   valid_id "$id"; start=$(date +%s)
   app=$(sent_field "$id" app); [ -z "$app" ] || use_app "$app"   # read from the app it was sent to
-  [ "$(sent_field "$id" named)" != yes ] || NAMED=$APP   # sent with --app naming the app: reading its reply needs no setting
+  # sent with --app naming the app: reading its reply needs no setting. Only with the app it was sent to on record
+  [ -z "$app" ] || [ "$(sent_field "$id" named)" != yes ] || NAMED=$APP
   [ "$(state "$id")" != sent ] || preflight   # only reading from the app needs it set up
   while :; do
     case $(state "$id") in
