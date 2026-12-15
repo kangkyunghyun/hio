@@ -30,5 +30,6 @@ for f in adapters/*/*.applescript; do osacompile -o /tmp/x.scpt "$f"; done   # m
 for f in adapters/*/*.js; do osacompile -l JavaScript -o /tmp/x.scpt "$f"; done   # macOS only
 node tests/muse-read.js   # the Muse reply picker on made-up trees (any OS with node)
 node tests/muse-send.js   # the Muse send rules (any OS with node)
+node tests/muse-composer.js   # the Muse input box finder on made-up trees (any OS with node)
 node tests/pickle-read.js; node tests/pickle-send.js   # Pickle reply picker and send rules (any OS with node)
 ```
