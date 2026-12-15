@@ -437,6 +437,10 @@ function send(id, file, mark, limit, dry, dir, way) {
       var focus = focusBox(app, c[0]);
       lead = ['focus=' + focus];
       if (bool(app.ax, 'AXFrontmost')) return 'busy:frontmost';   // Muse came to the front: nothing typed
+      // the focus could not be given: no key at all; paste (which clicks the box and checks the focus itself)
+      why = MC.keysAfterFocus(focus);
+    }
+    if (!why) {
       try {
         k = S.keysSend(io, { msg: msg, dry: dry, limit: limit, spare: spare, started: started });
       } catch (e) {

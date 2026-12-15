@@ -72,6 +72,10 @@ ok(C.otherInputCount(0, [textarea()], isBox) === 1, 'another text area (not the 
 ok(C.needsFocus(true, false) && C.needsFocus(true, undefined), 'text area without focus gets it');
 ok(!C.needsFocus(true, true), 'text area that has the focus is left alone');
 ok(!C.needsFocus(false, false), 'the legacy button is never focused');
+// after setting the focus: keys only when it is there; a focus that could not be set sends no key (paste instead)
+ok(C.keysAfterFocus('kept') === '' && C.keysAfterFocus('set') === '' && C.keysAfterFocus('none') === '', 'focus there: keys');
+ok(C.keysAfterFocus('not-set') === 'focus-not-set', 'focus not set: no keys, switch to paste');
+ok(C.keysAfterFocus(undefined) === 'focus-not-set' && C.keysAfterFocus('') === 'focus-not-set', 'unknown focus: no keys');
 
 if (failed) { console.error(failed + ' failed'); process.exit(1); }
 console.log('muse composer finder: ok');

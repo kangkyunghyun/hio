@@ -47,6 +47,10 @@ var MuseComposer = (function () {
   // whether send gives the text area the focus inside Muse (AXFocused) before the key path: only for the text area,
   // only when it does not report the focus already. The legacy button is never focused (pressing it opens a picker).
   function needsFocus(textArea, focused) { return textArea === true && focused !== true; }
-  return { otherInputCount: otherInputCount, needsFocus: needsFocus, isLegacy: isLegacy, isTextArea: isTextArea, isComposer: isComposer, find: find, textAreaState: textAreaState, textAreaKnown: textAreaKnown };
+  // after focusBox: the key path may run only when the text area has the focus ('kept', 'set') or is the legacy box
+  // ('none', whose focus the key path proves from the caret). 'not-set' or anything else -> 'focus-not-set': no key is
+  // sent and send switches to paste.
+  function keysAfterFocus(focus) { return focus === 'kept' || focus === 'set' || focus === 'none' ? '' : 'focus-not-set'; }
+  return { otherInputCount: otherInputCount, needsFocus: needsFocus, keysAfterFocus: keysAfterFocus, isLegacy: isLegacy, isTextArea: isTextArea, isComposer: isComposer, find: find, textAreaState: textAreaState, textAreaKnown: textAreaKnown };
 })();
 if (typeof module !== 'undefined') module.exports = MuseComposer;
