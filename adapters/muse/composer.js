@@ -37,6 +37,20 @@ var MuseComposer = (function () {
     return value.length ? 'text' : 'empty';
   }
   function textAreaKnown(placeholder) { return typeof placeholder === 'string' && placeholder.length > 0; }
-  return { isLegacy: isLegacy, isTextArea: isTextArea, isComposer: isComposer, find: find, textAreaState: textAreaState, textAreaKnown: textAreaKnown };
+  // how many places other than the input box typed text could land in: sheets, plus the page's text fields that are
+  // not the box itself (the current box is a text area, so the page's text-field search returns it too). fields is
+  // null when the page could not be searched: counted as one, so the key path is not used.
+  function otherInputCount(sheets, fields, isBox) {
+    if (fields === null) return sheets + 1;
+    return sheets + fields.filter(function (f) { return !isBox(f); }).length;
+  }
+  // whether send gives the text area the focus inside Muse (AXFocused) before the key path: only for the text area,
+  // only when it does not report the focus already. The legacy button is never focused (pressing it opens a picker).
+  function needsFocus(textArea, focused) { return textArea === true && focused !== true; }
+  // after focusBox: the key path may run only when the text area has the focus ('kept', 'set') or is the legacy box
+  // ('none', whose focus the key path proves from the caret). 'not-set' or anything else -> 'focus-not-set': no key is
+  // sent and send switches to paste.
+  function keysAfterFocus(focus) { return focus === 'kept' || focus === 'set' || focus === 'none' ? '' : 'focus-not-set'; }
+  return { otherInputCount: otherInputCount, needsFocus: needsFocus, keysAfterFocus: keysAfterFocus, isLegacy: isLegacy, isTextArea: isTextArea, isComposer: isComposer, find: find, textAreaState: textAreaState, textAreaKnown: textAreaKnown };
 })();
 if (typeof module !== 'undefined') module.exports = MuseComposer;

@@ -85,7 +85,7 @@ case $cmd in
     echo "$c"
     # for the record: which way it went (way=keys|paste|paste-after-keys, and why it switched), what showed it went
     # out, how many messages carry the request line, whether the clipboard and the front app came back, how long
-    f=$(printf '%s\n' "$r" | sed 1d | grep -E '^(way|switched|by|messages|type-ms|clipboard|front|focus-ms|box-height)=[a-z0-9-]+$' || true)
+    f=$(printf '%s\n' "$r" | sed 1d | grep -E '^(way|switched|focus|by|messages|type-ms|clipboard|front|focus-ms|box-height)=[a-z0-9-]+$' || true)
     # other answers are one line (docs/adapters.md); their fields go to standard error, for someone checking by hand
     case $c in sent|uncertain*) [ -z "$f" ] || printf '%s\n' "$f" ;; *) [ -z "$f" ] || printf '%s\n' "$f" | sed 's/^/muse: /' >&2 ;; esac ;;
   read)
