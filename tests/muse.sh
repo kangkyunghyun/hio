@@ -6,6 +6,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd -P)
 a="$repo/adapters/muse/adapter.sh"
 h="$repo/bin/hio"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+export TMPDIR="$tmp/td"; mkdir -m 700 "$TMPDIR"   # where read keeps its record between reads
 export HIO_OSASCRIPT="$tmp/osa" HIO_OSA_TIMEOUT=3
 unset HIO_MUSE_MAIN_CHAT HAND_IT_OFF_MUSE_MAIN_CHAT HIO_MUSE_SEND HAND_IT_OFF_MUSE_SEND
 pass=0
@@ -60,7 +61,8 @@ for m in "status|ready|ready" "status|busy:slow|busy:slow" "status|error:no-wind
          "send|error:input-not-empty|error:input-not-empty" "send|error:paste-failed|error:paste-failed" \
          "send|uncertain:input-not-cleared|uncertain:input-not-cleared" "send|osascript is not allowed assistive access. (-25211)|error:accessibility" \
          "send|something odd|error:unexpected" "read|waiting|waiting" "read|partial|partial" "read|error:reply-split|error:reply-split" \
-         "read|error:duplicate-tag	messages=2|error:duplicate-tag	messages=2"; do
+         "read|error:duplicate-tag	messages=2|error:duplicate-tag	messages=2" \
+         "read|waiting:window-minimized	refresh=0|waiting:window-minimized	refresh=0" "read|partial	refresh=1|partial	refresh=1"; do
   IFS='|' read -r cmd raw want <<<"$m"
   osa "$cmd) printf '%s\n' \"$raw\" ;; trusted) echo trusted ;;"
   got=$("$a" "$cmd" x | head -n 1)
@@ -79,6 +81,17 @@ for c in busy:slow busy:frontmost error:main-chat-off error:accessibility error:
   [ -n "$("$a" explain "$c" read)" ] || fail "no read explanation for $c"; ok
 done
 "$a" explain error:no-window read | grep -q 'do not send it again' || fail "a read error must say not to send again"; ok
+"$a" explain window-minimized read | grep -q 'does not restore a window you minimized' || fail "explain window-minimized"; ok
+# read keeps its record (when it showed the window) in a file named after the tag, in a folder of this user's only
+: > "$tmp/calls"; osa 'read) echo waiting ;;'; "$a" read t-7 >/dev/null
+st="$TMPDIR/hio-muse-$(id -u)/t-7.json"
+grep -qxF "read com.meta.endo t-7 $repo/adapters/muse $st" "$tmp/calls" || fail "read record file: $(cat "$tmp/calls")"; ok
+[ -n "$(find "$TMPDIR/hio-muse-$(id -u)" -maxdepth 0 -type d -perm 700)" ] || fail "the record folder is this user's only"; ok
+: > "$tmp/calls"; "$a" read '../x' >/dev/null
+grep -qE '^read com.meta.endo \.\./x /.+/adapters/muse $' "$tmp/calls" || fail "odd tag: $(cat "$tmp/calls")"; ok
+mkdir -m 700 "$tmp/td2" "$tmp/elsewhere"; ln -s "$tmp/elsewhere" "$tmp/td2/hio-muse-$(id -u)"
+: > "$tmp/calls"; TMPDIR="$tmp/td2" "$a" read t-7 >/dev/null
+grep -qE '^read com.meta.endo t-7 /.+/adapters/muse $' "$tmp/calls" || fail "linked record folder: $(cat "$tmp/calls")"; ok
 
 # arguments: bundle id, message file, a press marker file, the time limit, real or dry, the adapter folder, the way
 # (keys by default)
