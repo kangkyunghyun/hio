@@ -683,18 +683,31 @@ function unhide(win) {
 }
 // minimize the window and restore it, then make it main again. A window that is minimized right before hio would hide
 // it is the user's and is left alone (S.hideStep). mark() is called only once the window reads back minimized after
-// hio set it (S.hiddenStep), unmark() right after it is restored. If Muse did become frontmost, the app that was in
-// front is put back. -> 'shown', 'leave', 'not-hidden', or 'not-restored'
+// hio set it (S.hiddenStep), unmark() right after it is restored; a failed restore keeps the mark, and the caller stops
+// showing the window for this request (S.offAfter). If Muse became frontmost right after this, and is still, the app
+// that was in front is put back (S.frontBack). -> 'shown', 'leave', 'not-hidden', or 'not-restored'
+function frontId() {
+  var f = $.NSWorkspace.sharedWorkspace.frontmostApplication;
+  return f && !f.isNil() ? ObjC.unwrap(f.bundleIdentifier) : '';
+}
 function showWindow(id, app, win, S, mark, unmark) {
-  var prev = $.NSWorkspace.sharedWorkspace.frontmostApplication;
-  var prevId = prev && !prev.isNil() ? ObjC.unwrap(prev.bundleIdentifier) : '';
+  var prevId = frontId(), museBefore = bool(app.ax, 'AXFrontmost');
+  var prevAx = null;
+  if (prevId && prevId !== id) { var pa = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(prevId); if (pa && pa.count) prevAx = $.AXUIElementCreateApplication(pa.objectAtIndex(0).processIdentifier); }
   if (S.hideStep(bool(win, 'AXMinimized')) !== 'hide') return 'leave';
   $.AXUIElementSetAttributeValue(win, $('AXMinimized'), $.NSNumber.numberWithBool(true));
   if (S.hiddenStep(waitFor(function () { return bool(win, 'AXMinimized'); }, 2)) !== 'mark') return 'not-hidden';
   mark();
   var ok = unhide(win);
   if (ok) { unmark(); makeMain(win); }
-  if (bool(app.ax, 'AXFrontmost') && prevId && prevId !== id) { try { bringFront(prevId); } catch (e) { } }
+  var acted = now();
+  // if Muse comes to the front, it does so within moments of the restore; then read the front again right before
+  // putting anything back: only Muse in front, brought there by this, and the user still in no other app
+  var museNow = waitFor(function () { return bool(app.ax, 'AXFrontmost'); }, 1);
+  if (S.frontBack({ museFrontBefore: museBefore, museFrontNow: museNow && bool(app.ax, 'AXFrontmost'), prevId: prevId, museId: id,
+    prevFrontNow: prevAx ? bool(prevAx, 'AXFrontmost') : true, sinceAction: now() - acted })) {
+    try { bringFront(prevId); } catch (e) { }
+  }
   return ok ? 'shown' : 'not-restored';
 }
 
@@ -713,20 +726,16 @@ function read(id, tag, dir, statePath) {
   var st = loadState(statePath) || {};
   var codeOf = function (r) { return r.split('\n')[0].split('\t')[0]; };
   var count = function () { return 'refresh=' + (st.count || 0); };
-  if (st.hiddenAt || bool(win, 'AXMinimized')) {
-    // a mark left by a read that stopped while hio had the window minimized: restore it only if the mark is recent
-    // (S.recoverDue); otherwise it may be the user's minimize, and the read waits with window-minimized
-    var rv = S.recoverDue({ minimized: bool(win, 'AXMinimized'), markAt: st.hiddenAt, now: now() });
-    if (st.hiddenAt) { st.hiddenAt = 0; saveState(statePath, st); }
-    if (rv === 'restore') { if (!unhide(win)) return withField('waiting:window-minimized', count()); makeMain(win); delay(1.5); }
-    else if (rv !== 'drop') return withField('waiting:window-minimized', count());
-  }
+  // a mark left by a read that stopped between hio's minimize and the restore: hio never restores on it (the user may
+  // have opened and minimized the window since); it stops showing the window for this request (S.offAfter)
+  if (S.offAfter({ markAt: st.hiddenAt })) { st.hiddenAt = 0; st.off = true; saveState(statePath, st); }
+  if (S.markStep({ minimized: bool(win, 'AXMinimized') }) === 'leave') return withField('waiting:window-minimized', count());
   // Muse redraws its message list after the window is shown, and an element read in that moment can vanish: that read
   // waits and the next poll reads again (the message text never goes into the answer)
   var once = function () { try { return readOnce(win, tag, R); } catch (e) { return 'waiting:read-interrupted'; } };
   var res = once(), code = codeOf(res);
   var t = now(), d = !statePath ? 'no-record' : S.refreshDue({
-    code: code, minimized: bool(win, 'AXMinimized'), frontmost: bool(app.ax, 'AXFrontmost'),
+    code: code, minimized: bool(win, 'AXMinimized'), frontmost: bool(app.ax, 'AXFrontmost'), off: st.off === true,
     sinceLast: st.last ? t - st.last : Infinity, count: st.count || 0
   });
   if (d === 'refresh') {
@@ -735,12 +744,18 @@ function read(id, tag, dir, statePath) {
       r = showWindow(id, app, win, S,
         function () { st.hiddenAt = now(); saveState(statePath, st); },
         function () { st.hiddenAt = 0; saveState(statePath, st); });
-    } catch (e) { r = 'stopped'; }   // a window hio minimized keeps its mark: the next read restores it (recoverDue)
+    } catch (e) {
+      r = 'stopped';
+      // stopped with hio's minimize marked: restore it now, in this same read, so nothing of the user's can come between
+      try { if (st.hiddenAt && bool(win, 'AXMinimized') && unhide(win)) { st.hiddenAt = 0; saveState(statePath, st); } } catch (x) { }
+    }
+    // a restore that failed, or a stop with hio's minimize still marked: the window is the user's from now on
+    if (S.offAfter({ markAt: st.hiddenAt, shown: r })) { st.hiddenAt = 0; st.off = true; saveState(statePath, st); }
     if (r === 'stopped') res = 'waiting:read-interrupted';
     else if (r === 'leave') res = 'waiting:window-minimized';
     else {
       st.count = (st.count || 0) + 1; st.last = now(); saveState(statePath, st);
-      delay(1.5);
+      delay(0.5);
       res = once();
       if (r === 'not-restored') res = withField(res, 'window=not-restored');
     }

@@ -370,10 +370,54 @@ eq(S.hideStep(true), 'leave', 'minimized by now: the user\'s, left alone');
 eq(S.hideStep(undefined), 'leave', 'unknown: left alone');
 eq(S.hiddenStep(true), 'mark', 'reads back minimized: mark');
 eq(S.hiddenStep(false), 'not-hidden', 'did not minimize: no mark');
-eq(S.recoverDue({ minimized: false, markAt: 100, now: 110 }), 'drop', 'shown window: clear the mark');
-eq(S.recoverDue({ minimized: true, markAt: 100, now: 110 }), 'restore', 'recent mark: hio minimized it, restore');
-eq(S.recoverDue({ minimized: true, markAt: 100, now: 100 + S.RECOVER.within + 1 }), 'stale', 'old mark: maybe the user, not restored');
-eq(S.recoverDue({ minimized: true, markAt: 0, now: 110 }), 'stale', 'no mark: the user minimized it');
-eq(S.recoverDue({ minimized: true, markAt: 200, now: 110 }), 'stale', 'mark from the future: not restored');
+// a mark from a read that stopped between hio's minimize and the restore is never a reason to restore
+eq(S.offAfter({ markAt: 100 }), true, 'a mark left: hio stops showing the window for this request');
+eq(S.offAfter({ markAt: 0 }), false, 'no mark: go on');
+eq(S.offAfter({ markAt: undefined }), false, 'no record: go on');
+eq(S.offAfter({ markAt: 0, shown: 'not-restored' }), true, 'a restore that failed: stop showing the window');
+eq(S.offAfter({ markAt: 0, shown: 'shown' }), false, 'shown: go on');
+eq(S.markStep({ minimized: true }), 'leave', 'minimized window: never restored by read');
+eq(S.markStep({ minimized: undefined }), 'leave', 'unknown: left alone');
+eq(S.markStep({ minimized: false }), 'read', 'shown window: read');
+eq(rd({ off: true }), 'off', 'after stopping, the window is never shown again for this request');
+// the race: hio minimized the window, its restore failed (or the read was killed) and the mark stayed; the user then
+// opens the window from the Dock and minimizes it again; the next read must leave it minimized
+(function race() {
+  let st = {}, minimized = false;
+  // read 1: hide (mark), restore fails
+  eq(S.hideStep(minimized), 'hide', 'race: hio may hide'); minimized = true;
+  eq(S.hiddenStep(minimized), 'mark', 'race: marked'); st.hiddenAt = 1000;
+  const shown = 'not-restored';   // unhide failed; the mark stays as it was
+  if (S.offAfter({ markAt: st.hiddenAt, shown })) { st.hiddenAt = 0; st.off = true; }
+  eq(st.off === true && st.hiddenAt === 0, true, 'race: a failed restore stops hio and clears the mark');
+  // the user opens the window, then minimizes it again, all within seconds
+  minimized = false; minimized = true;
+  // read 2, 10 s later: nothing restores it, and no show is due
+  if (S.offAfter({ markAt: st.hiddenAt })) { st.hiddenAt = 0; st.off = true; }
+  eq(S.markStep({ minimized }), 'leave', 'race: the user minimize stays');
+  // the user opens it again: reads go on, but hio never minimizes it again for this request
+  minimized = false;
+  eq(S.markStep({ minimized }), 'read', 'race: shown again, read');
+  eq(rd({ minimized, off: st.off }), 'off', 'race: and not shown by hio again');
+})();
+(function killed() {
+  // a read killed right after hio minimized the window (the mark is in the record): the next read does not restore
+  const st = { hiddenAt: 1000 };
+  if (S.offAfter({ markAt: st.hiddenAt })) { st.hiddenAt = 0; st.off = true; }
+  eq(S.markStep({ minimized: true }), 'leave', 'killed: left minimized for the user to open');
+  eq(st.off, true, 'killed: hio stops showing the window');
+})();
+// putting the front app back: only when Muse is in front now, was not before, the earlier app lost the front, and
+// moments after hio's action
+const fb = (o) => S.frontBack(Object.assign({ museFrontBefore: false, museFrontNow: true, prevId: 'com.example.editor', museId: 'com.meta.endo', prevFrontNow: false, sinceAction: 0.2 }, o));
+eq(fb({}), true, 'Muse came forward right after hio: put the earlier app back');
+eq(fb({ museFrontNow: false }), false, 'the user switched to another app meanwhile: nothing taken from it');
+eq(fb({ prevFrontNow: true }), false, 'the earlier app is still in front: nothing to do');
+eq(fb({ prevFrontNow: undefined }), false, 'earlier app unknown: nothing');
+eq(fb({ museFrontBefore: true }), false, 'Muse was already in front before: not hio, nothing');
+eq(fb({ sinceAction: S.FRONT.within + 0.1 }), false, 'too long after hio: maybe the user, nothing');
+eq(fb({ sinceAction: -1 }), false, 'a broken time: nothing');
+eq(fb({ prevId: '' }), false, 'no earlier app: nothing');
+eq(fb({ prevId: 'com.meta.endo' }), false, 'the earlier app was Muse: nothing');
 
 console.log('muse send rules: ' + pass + ' checks passed');

@@ -360,12 +360,13 @@ var MuseSendRules = (function () {
   //   ask waits by default)
   var REFRESH = { gap: 60, max: 30 };
   // refreshDue(s) -> 'refresh', or why not: 'not-waiting' (the read did not end at waiting or partial), 'frontmost'
-  // (Muse is in front: nothing covers it), 'minimized' (the user minimized the window: never restored), 'max',
-  // 'too-soon'.
+  // (Muse is in front: nothing covers it), 'minimized' (the user minimized the window: never restored), 'off' (hio
+  // stopped showing the window for this request, see offAfter), 'max', 'too-soon'.
   //   s.code       the read's result code; s.minimized the window is minimized now; s.frontmost Muse is frontmost
-  //   s.sinceLast  seconds since the last time (Infinity if none); s.count times so far
+  //   s.sinceLast  seconds since the last time (Infinity if none); s.count times so far; s.off (offAfter)
   function refreshDue(s) {
     if (s.code !== 'waiting' && s.code !== 'partial') return 'not-waiting';
+    if (s.off === true) return 'off';
     if (s.frontmost !== false) return 'frontmost';
     if (s.minimized !== false) return 'minimized';
     if (!(s.count < REFRESH.max)) return 'max';
@@ -377,19 +378,45 @@ var MuseSendRules = (function () {
   function hideStep(minimizedNow) { return minimizedNow === false ? 'hide' : 'leave'; }
   // hiddenStep(minimizedAfter): the window counts as hidden by hio only once it reads back minimized ('mark').
   function hiddenStep(minimizedAfter) { return minimizedAfter === true ? 'mark' : 'not-hidden'; }
-  // recoverDue(s): a mark left by a read that stopped while hio had the window minimized.
-  //   s.minimized  the window is minimized now; s.markAt when the mark was saved (seconds, 0 if none); s.now
-  // -> 'restore' (minimized, and the mark is recent: hio's own minimize), 'drop' (the window is shown), or 'stale'
-  //    (minimized, and the mark is too old, from the future, or missing: not restored; the read waits)
-  var RECOVER = { within: 45 };
-  function recoverDue(s) {
-    if (s.minimized !== true) return 'drop';
-    if (!(typeof s.markAt === 'number' && s.markAt > 0) || !(s.now >= s.markAt) || !(s.now - s.markAt <= RECOVER.within)) return 'stale';
-    return 'restore';
+  // markStep(s): what the read does first with the window and the record.
+  //   s.minimized  the window is minimized now; s.markAt when hio last minimized it (seconds, 0 or missing if hio has
+  //                no minimize pending: unmark clears it right after the restore); s.off hio stopped showing the
+  //                window for this request
+  // A mark still there means a read stopped (it was killed) between hio's minimize and the restore. hio cannot tell
+  // whether the user opened the window and minimized it again since, so it never restores on a mark: it stops showing
+  // the window for this request, and the read waits with window-minimized until the user opens it.
+  // -> 'read' (read, and the mark if any is cleared), 'leave' (minimized: not touched; the mark is cleared and hio stops
+  //    showing the window for this request)
+  function markStep(s) {
+    if (s.minimized !== false) return 'leave';
+    return 'read';
+  }
+  // offAfter(s): whether hio stops showing the window for this request. A mark found (a read stopped mid-way), a window
+  // found minimized while hio had a mark, or a restore that failed: from then on the window is the user's to open.
+  //   s.markAt (as above); s.minimized; s.shown the result of the last show ('shown', 'not-restored', 'leave', ...)
+  function offAfter(s) {
+    if (typeof s.markAt === 'number' && s.markAt > 0) return true;
+    if (s.shown === 'not-restored') return true;
+    return false;
+  }
+  // frontBack(s): whether to put back the app that was in front, after hio showed Muse's window. Only if Muse is the
+  // frontmost app right now (read again just before), was not before hio's action, the app hio saw in front then is
+  // not in front now, and hio's action ended moments ago (within FRONT.within seconds), so it is hio that brought
+  // Muse forward. If the user has since switched to another app (Muse not in front), or time has passed, nothing is
+  // done. -> true or false
+  //   s.museFrontBefore  Muse was frontmost before the action; s.museFrontNow  Muse is frontmost now
+  //   s.prevId  the app that was in front before (bundle id, '' if unknown); s.museId; s.prevFrontNow  that app is
+  //   still frontmost; s.sinceAction  seconds since hio's last change to the window
+  var FRONT = { within: 2 };
+  function frontBack(s) {
+    if (s.museFrontNow !== true || s.museFrontBefore !== false) return false;
+    if (typeof s.prevId !== 'string' || !s.prevId || s.prevId === s.museId) return false;
+    if (s.prevFrontNow !== false) return false;
+    return s.sinceAction >= 0 && s.sinceAction <= FRONT.within;
   }
 
-  return { refreshDue: refreshDue, REFRESH: REFRESH, hideStep: hideStep, hiddenStep: hiddenStep, recoverDue: recoverDue,
-    RECOVER: RECOVER, gate: gate, usableBoard: usableBoard, pasteAllowed: pasteAllowed, restoreAction: restoreAction, finish: finish,
+  return { refreshDue: refreshDue, REFRESH: REFRESH, hideStep: hideStep, hiddenStep: hiddenStep, markStep: markStep,
+    offAfter: offAfter, frontBack: frontBack, FRONT: FRONT, gate: gate, usableBoard: usableBoard, pasteAllowed: pasteAllowed, restoreAction: restoreAction, finish: finish,
     KEYS_MAX: KEYS_MAX, startsWithControl: startsWithControl, keysBlocked: keysBlocked, typedStep: typedStep,
     requestLines: requestLines, requestLineOf: requestLineOf, contentMatches: contentMatches, pasteMatches: pasteMatches,
     mayChange: mayChange, caretInBox: caretInBox, caretOk: caretOk, selectionOk: selectionOk, bottomMost: bottomMost,
