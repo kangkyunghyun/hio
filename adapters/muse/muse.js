@@ -2,14 +2,16 @@
 //   osascript -l JavaScript muse.js status    <bundle id>
 //   osascript -l JavaScript muse.js preflight <bundle id>
 //   osascript -l JavaScript muse.js send      <bundle id> <message file> <press marker file> <seconds allowed>
-//   osascript -l JavaScript muse.js read      <bundle id> <tag> <folder of reply.js>
+//   osascript -l JavaScript muse.js read      <bundle id> <tag> <folder of reply.js> [state file]
 //   osascript -l JavaScript muse.js trusted
 //
 // Muse has no separate conversation for hio, so this works on the user's main chat (adapter.sh refuses to run it
 // unless the user turned that on). What it touches:
-// - Reading uses the accessibility tree only: no click, no key, no scrolling, and Muse stays where it is. Only the
-//   user message carrying this attempt's request line and what comes after it are read (reply.js); everything before
-//   it is skipped, and no text of other messages is ever printed.
+// - Reading uses the accessibility tree only: no click, no key, no scrolling, and Muse is never made the frontmost app.
+//   Only the user message carrying this attempt's request line and what comes after it are read (reply.js);
+//   everything before it is skipped, and no text of other messages is ever printed. Muse does not draw a covered
+//   window, so while the reply is missing, read minimizes and restores Muse's window (on top, Muse not frontmost) at
+//   most as often as send-rules.js refreshDue allows; a window the user minimized is never restored.
 // - Sending is not done through accessibility: older Muse shows its input box and Send button as one button with
 //   nothing inside; current Muse shows a text area, which send only gives the focus inside the page (AXFocused, when
 //   it does not have it; this does not bring Muse to the front). Two ways (HIO_MUSE_SEND, see send-rules.js):
@@ -434,8 +436,10 @@ function send(id, file, mark, limit, dry, dir, way) {
   if (way === 'keys') {
     var why = S.keysBlocked({ box: st, message: msg, windowId: wid, otherInputs: otherInputs(win, c[0]) }), k = null;
     if (!why) {
+      // keys posted to Muse's process land only in its main window (it stops being main after a restore, see showWindow)
+      var main = makeMain(win);
       var focus = focusBox(app, c[0]);
-      lead = ['focus=' + focus];
+      lead = ['main=' + main, 'focus=' + focus];
       if (bool(app.ax, 'AXFrontmost')) return 'busy:frontmost';   // Muse came to the front: nothing typed
       // the focus could not be given: no key at all; paste (which clicks the box and checks the focus itself)
       why = MC.keysAfterFocus(focus);
@@ -622,16 +626,9 @@ function shallow(e, R) {
   return { kind: kind };
 }
 
-function read(id, tag, dir) {
-  var src = readFile(dir + '/reply.js');
-  if (src === null) return 'error:reader-missing';
-  var R = eval(src + '\n;MuseReply');
-  MR = R;
-  if (!$.AXIsProcessTrusted()) return 'error:accessibility';
-  var app = museApp(id);
-  if (!app) return 'error:app-not-running';
-  var win = mainWindow(app);
-  if (!win) return 'error:no-window';
+// one read of the log, with nothing clicked, typed, or scrolled
+function readOnce(win, tag, R) {
+  WEB = null;
   var log = findLog(win);
   if (!log) return 'error:messages-not-found';
   (function walk(e, d) { if (WEB || d > 12) return; if (str(e, 'AXRole') === 'AXWebArea') { WEB = e; return; } arr(e, 'AXChildren').forEach(function (k) { walk(k, d + 1); }); })(win, 0);
@@ -650,6 +647,106 @@ function read(id, tag, dir) {
   if (r.code === 'reply') return 'reply' + fieldText + '\n' + r.text;
   if (r.code === 'waiting' || r.code === 'partial') return r.code;
   return 'error:' + r.code + fieldText;
+}
+
+// ---- showing the window while a reply is awaited ----
+// Muse stops drawing its window while the window is covered and Muse is not the frontmost app: a reply it has already
+// written does not show up in the accessibility tree (it stays at waiting, or partial: the start marker and no end).
+// Measured: a reply stuck for over 20 minutes showed at once when the window was minimized and restored. That brings
+// the window on top of other windows without making Muse the frontmost app. A window restored that way is no longer
+// Muse's main window, and then keys posted to Muse's process land nowhere, so the window is made main again
+// (AXMain, which does not activate Muse either).
+
+function loadState(path) {
+  if (!path) return null;
+  var s = readFile(path);
+  if (s === null) return null;
+  try { var o = JSON.parse(s); return o && typeof o === 'object' ? o : null; } catch (e) { return null; }
+}
+function saveState(path, o) { if (path) writeFile(path, JSON.stringify(o)); }
+function dropState(path) { if (path) $.NSFileManager.defaultManager.removeItemAtPathError(path, null); }
+// the first line of an answer with one more tab-separated field
+function withField(res, field) { var i = res.indexOf('\n'); return i < 0 ? res + '\t' + field : res.slice(0, i) + '\t' + field + res.slice(i); }
+// make the window Muse's main window again (Muse stays where it is) -> 'kept', 'set', or 'not-set'
+function makeMain(win) {
+  if (bool(win, 'AXMain')) return 'kept';
+  $.AXUIElementSetAttributeValue(win, $('AXMain'), $.NSNumber.numberWithBool(true));
+  return waitFor(function () { return bool(win, 'AXMain'); }, 1) ? 'set' : 'not-set';
+}
+// restore a minimized window -> true when it reads back shown (tried twice)
+function unhide(win) {
+  var back = function () {
+    $.AXUIElementSetAttributeValue(win, $('AXMinimized'), $.NSNumber.numberWithBool(false));
+    return waitFor(function () { return !bool(win, 'AXMinimized'); }, 3);
+  };
+  return back() || back();
+}
+// minimize the window and restore it, then make it main again. A window that is minimized right before hio would hide
+// it is the user's and is left alone (S.hideStep). mark() is called only once the window reads back minimized after
+// hio set it (S.hiddenStep), unmark() right after it is restored. If Muse did become frontmost, the app that was in
+// front is put back. -> 'shown', 'leave', 'not-hidden', or 'not-restored'
+function showWindow(id, app, win, S, mark, unmark) {
+  var prev = $.NSWorkspace.sharedWorkspace.frontmostApplication;
+  var prevId = prev && !prev.isNil() ? ObjC.unwrap(prev.bundleIdentifier) : '';
+  if (S.hideStep(bool(win, 'AXMinimized')) !== 'hide') return 'leave';
+  $.AXUIElementSetAttributeValue(win, $('AXMinimized'), $.NSNumber.numberWithBool(true));
+  if (S.hiddenStep(waitFor(function () { return bool(win, 'AXMinimized'); }, 2)) !== 'mark') return 'not-hidden';
+  mark();
+  var ok = unhide(win);
+  if (ok) { unmark(); makeMain(win); }
+  if (bool(app.ax, 'AXFrontmost') && prevId && prevId !== id) { try { bringFront(prevId); } catch (e) { } }
+  return ok ? 'shown' : 'not-restored';
+}
+
+// read: one read; while the reply is still missing (waiting or partial), show the window when send-rules.js refreshDue
+// says so, then read again. The first line carries refresh=<n> (how often the window was shown for this request).
+function read(id, tag, dir, statePath) {
+  var src = readFile(dir + '/reply.js'), rules = readFile(dir + '/send-rules.js');
+  if (src === null || rules === null) return 'error:reader-missing';
+  var R = eval(src + '\n;MuseReply'), S = eval(rules + '\n;MuseSendRules');
+  MR = R;
+  if (!$.AXIsProcessTrusted()) return 'error:accessibility';
+  var app = museApp(id);
+  if (!app) return 'error:app-not-running';
+  var win = mainWindow(app);
+  if (!win) return 'error:no-window';
+  var st = loadState(statePath) || {};
+  var codeOf = function (r) { return r.split('\n')[0].split('\t')[0]; };
+  var count = function () { return 'refresh=' + (st.count || 0); };
+  if (st.hiddenAt || bool(win, 'AXMinimized')) {
+    // a mark left by a read that stopped while hio had the window minimized: restore it only if the mark is recent
+    // (S.recoverDue); otherwise it may be the user's minimize, and the read waits with window-minimized
+    var rv = S.recoverDue({ minimized: bool(win, 'AXMinimized'), markAt: st.hiddenAt, now: now() });
+    if (st.hiddenAt) { st.hiddenAt = 0; saveState(statePath, st); }
+    if (rv === 'restore') { if (!unhide(win)) return withField('waiting:window-minimized', count()); makeMain(win); delay(1.5); }
+    else if (rv !== 'drop') return withField('waiting:window-minimized', count());
+  }
+  // Muse redraws its message list after the window is shown, and an element read in that moment can vanish: that read
+  // waits and the next poll reads again (the message text never goes into the answer)
+  var once = function () { try { return readOnce(win, tag, R); } catch (e) { return 'waiting:read-interrupted'; } };
+  var res = once(), code = codeOf(res);
+  var t = now(), d = !statePath ? 'no-record' : S.refreshDue({
+    code: code, minimized: bool(win, 'AXMinimized'), frontmost: bool(app.ax, 'AXFrontmost'),
+    sinceLast: st.last ? t - st.last : Infinity, count: st.count || 0
+  });
+  if (d === 'refresh') {
+    var r;
+    try {
+      r = showWindow(id, app, win, S,
+        function () { st.hiddenAt = now(); saveState(statePath, st); },
+        function () { st.hiddenAt = 0; saveState(statePath, st); });
+    } catch (e) { r = 'stopped'; }   // a window hio minimized keeps its mark: the next read restores it (recoverDue)
+    if (r === 'stopped') res = 'waiting:read-interrupted';
+    else if (r === 'leave') res = 'waiting:window-minimized';
+    else {
+      st.count = (st.count || 0) + 1; st.last = now(); saveState(statePath, st);
+      delay(1.5);
+      res = once();
+      if (r === 'not-restored') res = withField(res, 'window=not-restored');
+    }
+  }
+  if (codeOf(res) === 'reply') dropState(statePath);
+  return withField(res, count());
 }
 
 // the folder muse.js runs from (osascript's arguments carry the script path)
@@ -674,7 +771,7 @@ function run(argv) {
       case 'status': return status(argv[1]);
       case 'preflight': return preflight(argv[1]);
       case 'send': return send(argv[1], argv[2], argv[3], parseFloat(argv[4]) || 30, argv[5] === 'dry', argv[6], argv[7]);
-      case 'read': return read(argv[1], argv[2], argv[3]);
+      case 'read': return read(argv[1], argv[2], argv[3], argv[4]);
       default: return 'error:unknown-command';
     }
   } catch (e) {

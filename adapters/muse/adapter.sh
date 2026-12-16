@@ -24,6 +24,17 @@ ON=""; [ "${HIO_MUSE_MAIN_CHAT:-}" != yes ] || ON=setting
 [ -n "$ON" ] || [ "${HIO_NAMED_APP:-}" != muse ] || ON=named
 WAY=${HIO_MUSE_SEND-keys}; case $WAY in keys|paste) ;; *) WAY="" ;; esac   # not set: keys; "" after this: a refused value (an empty one too)
 
+# state <tag>: the file where read keeps what it needs between reads of one request (how often and when it showed the
+# window), in a folder only this user can use; empty when there is no such folder
+state() {
+  local d="${TMPDIR:-/tmp}"; d="${d%/}/hio-muse-$(id -u)"
+  [[ ${1:-} =~ ^[A-Za-z0-9._-]+$ ]] || return 0
+  [ -e "$d" ] || mkdir -m 700 "$d" 2>/dev/null || return 0
+  [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || return 0
+  find "$d" -name '*.json' -type f -mtime +2 -delete 2>/dev/null || true   # left over by requests never read to the end
+  printf '%s/%s.json' "$d" "$1"
+}
+
 TIMEOUT=${HIO_OSA_TIMEOUT:-30}
 [[ $TIMEOUT =~ ^[1-9][0-9]*$ ]] || TIMEOUT=30
 MIN_TIMEOUT=20; raised=""
@@ -51,7 +62,7 @@ code() { # map muse.js output (first line) to an interface result code
     *"-1719"*|*"-25211"*|*assistive*|*"보조 접근"*|*"손쉬운 사용"*) echo error:accessibility ;;
     busy:frontmost|busy:slow) echo "$1" ;;
     busy:user-active) echo busy:slow ;;   # the core waits and tries again, as for slow
-    ready|sent|uncertain|uncertain:*|waiting|partial|error:*) echo "$1" ;;
+    ready|sent|uncertain|uncertain:*|waiting|waiting:*|partial|error:*) echo "$1" ;;
     *) echo error:unexpected ;;
   esac
 }
@@ -85,13 +96,13 @@ case $cmd in
     echo "$c"
     # for the record: which way it went (way=keys|paste|paste-after-keys, and why it switched), what showed it went
     # out, how many messages carry the request line, whether the clipboard and the front app came back, how long
-    f=$(printf '%s\n' "$r" | sed 1d | grep -E '^(way|switched|focus|by|messages|type-ms|clipboard|front|focus-ms|box-height)=[a-z0-9-]+$' || true)
+    f=$(printf '%s\n' "$r" | sed 1d | grep -E '^(way|switched|main|focus|by|messages|type-ms|clipboard|front|focus-ms|box-height)=[a-z0-9-]+$' || true)
     # other answers are one line (docs/adapters.md); their fields go to standard error, for someone checking by hand
     case $c in sent|uncertain*) [ -z "$f" ] || printf '%s\n' "$f" ;; *) [ -z "$f" ] || printf '%s\n' "$f" | sed 's/^/muse: /' >&2 ;; esac ;;
   read)
     [ -n "$ON" ] || off
     tag=${1:?read <tag>}
-    r=$(js read "$APP_ID" "$tag" "$here")
+    r=$(js read "$APP_ID" "$tag" "$here" "$(state "$tag")")
     head=${r%%$'\n'*}
     case $head in
       reply|reply$'\t'*) printf '%s\n' "$r" ;;
@@ -145,6 +156,7 @@ case $cmd in
         messages-not-found) echo "Muse's message list was not found, so the reply could not be read. $sent Show the main chat in Muse, then wait for the reply." ;;
         main-chat-off) echo "HIO_MUSE_MAIN_CHAT is not yes and Muse was not named with --app muse, so the main Muse chat was not read. $sent Run wait again with --app muse (or set HIO_MUSE_MAIN_CHAT=yes again), then wait for the reply." ;;
         timeout) echo "reading Muse did not finish within ${TIMEOUT}s. $sent Check that Muse responds, then wait for the reply." ;;
+        window-minimized|waiting:window-minimized) echo "Muse's window is minimized, and hio does not restore a window you minimized; Muse may not show the reply until its window is shown. $sent Click Muse in the Dock (or wait for the reply there), then wait again." ;;
         *) "$0" explain "$1" ;;
       esac
       exit 0

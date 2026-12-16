@@ -348,4 +348,32 @@ eq(S.keptCode('not-hio-text'), 'error:keys-text-kept', 'kept text answer');
 eq(S.keptCode('not-proven'), 'error:keys-focus-lost', 'no proof answer');
 eq(S.keptCode('not-cleared'), 'error:keys-not-cleared', 'not cleared answer');
 
+// quotes still go to paste on the current text area (a typed closing quote became a curly one in a live run)
+eq(S.keysBlocked({ box: 'empty', message: "[hio request a-1]\nwhat's \"this\"", windowId: 1, otherInputs: 0 }), 'may-change', 'quotes: pasted');
+
+// read: when to show the window (minimize, restore) while the reply is missing
+const rd = (o) => S.refreshDue(Object.assign({ code: 'waiting', minimized: false, frontmost: false, sinceLast: Infinity, count: 0 }, o));
+eq(rd({}), 'refresh', 'first waiting read: show the window');
+eq(rd({ code: 'partial' }), 'refresh', 'partial (start marker, no end): show the window');
+eq(rd({ code: 'reply' }), 'not-waiting', 'a reply: nothing to do');
+eq(rd({ code: 'error:reply-split' }), 'not-waiting', 'an error: nothing to do');
+eq(rd({ frontmost: true }), 'frontmost', 'Muse in front: nothing covers it');
+eq(rd({ frontmost: undefined }), 'frontmost', 'front unknown: not touched');
+eq(rd({ minimized: true }), 'minimized', 'a minimized window is never restored');
+eq(rd({ minimized: undefined }), 'minimized', 'minimized unknown: not touched');
+eq(rd({ sinceLast: S.REFRESH.gap - 1, count: 1 }), 'too-soon', 'not again within the gap');
+eq(rd({ sinceLast: S.REFRESH.gap, count: 1 }), 'refresh', 'again after the gap');
+eq(rd({ count: S.REFRESH.max }), 'max', 'at most max times');
+eq(rd({ sinceLast: NaN }), 'too-soon', 'a broken time: not shown');
+eq(S.hideStep(false), 'hide', 'shown window: may hide');
+eq(S.hideStep(true), 'leave', 'minimized by now: the user\'s, left alone');
+eq(S.hideStep(undefined), 'leave', 'unknown: left alone');
+eq(S.hiddenStep(true), 'mark', 'reads back minimized: mark');
+eq(S.hiddenStep(false), 'not-hidden', 'did not minimize: no mark');
+eq(S.recoverDue({ minimized: false, markAt: 100, now: 110 }), 'drop', 'shown window: clear the mark');
+eq(S.recoverDue({ minimized: true, markAt: 100, now: 110 }), 'restore', 'recent mark: hio minimized it, restore');
+eq(S.recoverDue({ minimized: true, markAt: 100, now: 100 + S.RECOVER.within + 1 }), 'stale', 'old mark: maybe the user, not restored');
+eq(S.recoverDue({ minimized: true, markAt: 0, now: 110 }), 'stale', 'no mark: the user minimized it');
+eq(S.recoverDue({ minimized: true, markAt: 200, now: 110 }), 'stale', 'mark from the future: not restored');
+
 console.log('muse send rules: ' + pass + ' checks passed');

@@ -45,7 +45,7 @@ var MuseSendRules = (function () {
   }
 
   // mayChange(message): text Muse's page may change as it is typed (smart quotes and dashes, two spaces turned into a
-  // period). Typed text that changed is no longer hio's exact text, so hio could not delete it again (deleteDecision);
+  // period). Still so on the current text-area box: in a live run (2026-12) a closing " typed there became a curly one. Typed text that changed is no longer hio's exact text, so hio could not delete it again (deleteDecision);
   // such a message is pasted instead. hio's own request text has none of these.
   function mayChange(message) { return /["'\u2018\u2019\u201c\u201d]|--|  /.test(message); }
 
@@ -353,7 +353,43 @@ var MuseSendRules = (function () {
     return [result].concat(fields).join('\n');
   }
 
-  return { gate: gate, usableBoard: usableBoard, pasteAllowed: pasteAllowed, restoreAction: restoreAction, finish: finish,
+  // ---- read: showing the window while a reply is awaited (muse.js showWindow) ----
+  // Muse does not draw a covered window while it is not frontmost, so a reply it already wrote stays out of the
+  // accessibility tree. Showing the window (minimize, restore) brings it in at once.
+  //   gap  seconds between two times at least; max  times per request at most (30 times 1 minute: the 30 minutes
+  //   ask waits by default)
+  var REFRESH = { gap: 60, max: 30 };
+  // refreshDue(s) -> 'refresh', or why not: 'not-waiting' (the read did not end at waiting or partial), 'frontmost'
+  // (Muse is in front: nothing covers it), 'minimized' (the user minimized the window: never restored), 'max',
+  // 'too-soon'.
+  //   s.code       the read's result code; s.minimized the window is minimized now; s.frontmost Muse is frontmost
+  //   s.sinceLast  seconds since the last time (Infinity if none); s.count times so far
+  function refreshDue(s) {
+    if (s.code !== 'waiting' && s.code !== 'partial') return 'not-waiting';
+    if (s.frontmost !== false) return 'frontmost';
+    if (s.minimized !== false) return 'minimized';
+    if (!(s.count < REFRESH.max)) return 'max';
+    if (!(s.sinceLast >= REFRESH.gap)) return 'too-soon';
+    return 'refresh';
+  }
+  // Showing the window must never undo a minimize the user made, and hio cannot tell the two apart on the window:
+  // hideStep(minimizedNow): read AXMinimized again right before hiding; hide only if it is false (else 'leave').
+  function hideStep(minimizedNow) { return minimizedNow === false ? 'hide' : 'leave'; }
+  // hiddenStep(minimizedAfter): the window counts as hidden by hio only once it reads back minimized ('mark').
+  function hiddenStep(minimizedAfter) { return minimizedAfter === true ? 'mark' : 'not-hidden'; }
+  // recoverDue(s): a mark left by a read that stopped while hio had the window minimized.
+  //   s.minimized  the window is minimized now; s.markAt when the mark was saved (seconds, 0 if none); s.now
+  // -> 'restore' (minimized, and the mark is recent: hio's own minimize), 'drop' (the window is shown), or 'stale'
+  //    (minimized, and the mark is too old, from the future, or missing: not restored; the read waits)
+  var RECOVER = { within: 45 };
+  function recoverDue(s) {
+    if (s.minimized !== true) return 'drop';
+    if (!(typeof s.markAt === 'number' && s.markAt > 0) || !(s.now >= s.markAt) || !(s.now - s.markAt <= RECOVER.within)) return 'stale';
+    return 'restore';
+  }
+
+  return { refreshDue: refreshDue, REFRESH: REFRESH, hideStep: hideStep, hiddenStep: hiddenStep, recoverDue: recoverDue,
+    RECOVER: RECOVER, gate: gate, usableBoard: usableBoard, pasteAllowed: pasteAllowed, restoreAction: restoreAction, finish: finish,
     KEYS_MAX: KEYS_MAX, startsWithControl: startsWithControl, keysBlocked: keysBlocked, typedStep: typedStep,
     requestLines: requestLines, requestLineOf: requestLineOf, contentMatches: contentMatches, pasteMatches: pasteMatches,
     mayChange: mayChange, caretInBox: caretInBox, caretOk: caretOk, selectionOk: selectionOk, bottomMost: bottomMost,
