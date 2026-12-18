@@ -10,6 +10,16 @@
 //   value (AXValue settable) counts as well.
 // The message log (subrole AXApplicationLog) is never searched.
 var MuseComposer = (function () {
+  // AXWindows can omit the chat on another Space. Only preflight may use
+  // alternate references, which can name the same window more than once.
+  function checkWindow(listed, alternate, matches, same) {
+    var hits = listed.filter(matches);
+    if (hits.length) return hits.length === 1 ? { win: hits[0], listed: true } : null;
+    alternate().forEach(function (w) {
+      if (w && matches(w) && !hits.some(function (x) { return same(w, x); })) hits.push(w);
+    });
+    return hits.length === 1 ? { win: hits[0], listed: false } : null;
+  }
   function isLegacy(e, io) {
     if (io.role(e) !== 'AXButton') return false;
     var c = io.classes(e);
@@ -20,23 +30,32 @@ var MuseComposer = (function () {
   }
   function isComposer(e, io) { return isLegacy(e, io) || isTextArea(e, io); }
   // every input box in the window outside the message log; text areas count only inside the web area
-  function find(win, io) {
+  function find(win, io, checkTextAreas) {
     var hits = [];
     (function walk(e, d, underWeb) {
       if (d > 25) return;
       if (io.subrole(e) === 'AXApplicationLog') return;
-      if (isLegacy(e, io) || (underWeb && isTextArea(e, io))) { hits.push(e); return; }
+      // Setup can identify a text area without reading its text or placeholder.
+      // Sending still requires proof that the field is writable.
+      if (checkTextAreas) {
+        if (underWeb && io.role(e) === 'AXTextArea') { hits.push(e); return; }
+      } else if (isLegacy(e, io) || (underWeb && isTextArea(e, io))) { hits.push(e); return; }
       var next = underWeb || io.role(e) === 'AXWebArea';
       io.children(e).forEach(function (k) { walk(k, d + 1, next); });
     })(win, 0, false);
     return hits;
+  }
+  function checkInput(win, io) {
+    var areas = find(win, io, true);
+    if (!areas.length) return find(win, io).filter(function (e) { return isLegacy(e, io); });
+    if (areas.length === 1 && !io.enabled(areas[0])) return [];
+    return areas;
   }
   // the text area's state from its value's length only (the text itself is never kept or printed)
   function textAreaState(value) {
     if (typeof value !== 'string') return 'unknown';
     return value.length ? 'text' : 'empty';
   }
-  function textAreaKnown(placeholder) { return typeof placeholder === 'string' && placeholder.length > 0; }
   // how many places other than the input box typed text could land in: sheets, plus the page's text fields that are
   // not the box itself (the current box is a text area, so the page's text-field search returns it too). fields is
   // null when the page could not be searched: counted as one, so the key path is not used.
@@ -51,6 +70,6 @@ var MuseComposer = (function () {
   // ('none', whose focus the key path proves from the caret). 'not-set' or anything else -> 'focus-not-set': no key is
   // sent and send switches to paste.
   function keysAfterFocus(focus) { return focus === 'kept' || focus === 'set' || focus === 'none' ? '' : 'focus-not-set'; }
-  return { otherInputCount: otherInputCount, needsFocus: needsFocus, keysAfterFocus: keysAfterFocus, isLegacy: isLegacy, isTextArea: isTextArea, isComposer: isComposer, find: find, textAreaState: textAreaState, textAreaKnown: textAreaKnown };
+  return { otherInputCount: otherInputCount, needsFocus: needsFocus, keysAfterFocus: keysAfterFocus, isLegacy: isLegacy, isTextArea: isTextArea, isComposer: isComposer, find: find, textAreaState: textAreaState, checkWindow: checkWindow, checkInput: checkInput };
 })();
 if (typeof module !== 'undefined') module.exports = MuseComposer;
