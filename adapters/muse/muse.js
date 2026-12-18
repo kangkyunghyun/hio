@@ -96,6 +96,7 @@ var AXIO = {
   role: function (e) { return str(e, 'AXRole'); },
   subrole: function (e) { return str(e, 'AXSubrole'); },
   classes: classes,
+  enabled: function (e) { return bool(e, 'AXEnabled'); },
   editable: function (e) { return bool(e, 'AXEditable'); },
   valueSettable: function (e) { return settable(e, 'AXValue'); },
   children: function (e) { return arr(e, 'AXChildren'); }
@@ -129,8 +130,7 @@ function boxState(c) {
   return 'unknown';
 }
 // whether the input box's labels are in a language this adapter knows (any of its known labels shows up)
-function knownLanguage(c) {
-  if (isTextAreaComposer(c)) return MC.textAreaKnown(str(c, 'AXPlaceholderValue'));
+function knownLegacyLanguage(c) {
   var t = str(c, 'AXTitle'), all = LABELS.attach.concat(LABELS.send, LABELS.stop);
   for (var i = 0; i < all.length; i++) if (t.indexOf(all[i]) >= 0) return true;
   return false;
@@ -173,12 +173,21 @@ function preflight(id) {
   out.push('ok running');
   if (!$.AXIsProcessTrusted()) { out.push('fail accessibility'); return out.join('\n'); }
   out.push('ok accessibility');
-  var win = mainWindow(app);
-  if (!win) { out.push('fail window'); return out.join('\n'); }
-  out.push('ok window');
-  var c = composers(win);
+  var target = MC.checkWindow(arr(app.ax, 'AXWindows'), function () {
+    return [attr(app.ax, 'AXMainWindow'), attr(app.ax, 'AXFocusedWindow')];
+  }, function (w) {
+    var pid = Ref();
+    return $.AXUIElementGetPid(w, pid) === 0 && Number(pid[0]) === Number(app.proc.processIdentifier) &&
+      str(w, 'AXRole') === 'AXWindow' && str(w, 'AXIdentifier') === 'hatch-full';
+  }, function (a, b) { return $.CFEqual(a, b); });
+  if (!target) { out.push('fail window'); return out.join('\n'); }
+  var win = target.win;
+  out.push(target.listed ? 'ok window' : 'ok window switch to the Muse Space before sending');
+  var c = MC.checkInput(win, AXIO);
   if (c.length !== 1) { out.push('fail input ' + (c.length ? 'not-unique' : 'not-found')); return out.join('\n'); }
-  if (!knownLanguage(c[0])) { out.push('fail input unknown-language'); return out.join('\n'); }
+  if (MC.isLegacy(c[0], AXIO) && !knownLegacyLanguage(c[0])) {
+    out.push('fail input unknown-language'); return out.join('\n');
+  }
   out.push('ok input');
   if (!findLog(win)) { out.push('fail messages'); return out.join('\n'); }
   out.push('ok messages');

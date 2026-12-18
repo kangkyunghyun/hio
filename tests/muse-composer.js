@@ -8,6 +8,7 @@ const io = {
   role: e => e.role || '',
   subrole: e => e.subrole || '',
   classes: e => e.classes || [],
+  enabled: e => e.enabled === true,
   editable: e => e.editable === true,
   valueSettable: e => e.valueSettable === true,
   children: e => e.children || []
@@ -57,7 +58,26 @@ ok(!C.isComposer(n('AXButton'), io), 'a plain button is not the box');
 // box state from the value length only
 ok(C.textAreaState('') === 'empty' && C.textAreaState('x') === 'text', 'value state');
 ok(C.textAreaState(null) === 'unknown' && C.textAreaState(undefined) === 'unknown', 'missing value is unknown');
-ok(C.textAreaKnown('Ask Muse') && !C.textAreaKnown('') && !C.textAreaKnown(null), 'placeholder present');
+// Both alternate references can point to the same unlisted chat.
+const chat = win([]), secondChat = win([]);
+const lookup = (listed, extra) => C.checkWindow(listed, () => extra,
+  w => w.identifier === 'hatch-full', (a, b) => a === b);
+const remote = lookup([], [chat, chat]);
+ok(remote && remote.win === chat && !remote.listed, 'unlisted chat deduplicated');
+ok(lookup([chat], [secondChat]).listed, 'listed chat takes precedence');
+ok(!lookup([chat, secondChat], [chat]), 'ambiguous listed windows stay ambiguous');
+ok(!lookup([], [chat, secondChat]), 'ambiguous alternate windows refused');
+ok(!lookup([], [null, n('AXWindow')]), 'no matching window');
+
+// Structural checks avoid reading any field content or button labels.
+const structural = { role: io.role, subrole: io.subrole, children: io.children, enabled: io.enabled };
+const area = n('AXTextArea', { enabled: true });
+ok(C.checkInput(win([area], [textarea()]), structural)[0] === area, 'enabled web text area outside log');
+ok(C.checkInput(win([textarea({ enabled: false })]), io).length === 0, 'disabled field refused');
+ok(C.checkInput(win([area, area]), io).length === 2, 'ambiguous fields refused');
+ok(C.checkInput(outside, io).length === 0, 'native field ignored');
+ok(C.checkInput(win([legacyButton()]), io).length === 1, 'legacy setup still supported');
+ok(C.find(win([area]), io).length === 0, 'send still needs writable field');
 // other inputs: the page's text-field search returns the text-area box itself, which must not count (it did, so
 // every send took the paste way and brought Muse to the front)
 const box = textarea(), other = n('AXTextField');
