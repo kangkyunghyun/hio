@@ -13,6 +13,7 @@
 - The warning for a saved SVG (script, event handler, external reference, and the like) is not complete: an SVG without a warning can still be unsafe in a browser. Open received SVGs in an image viewer.
 - PDFs and other attachments are not received. Duet keeps no local copy of an attachment until someone opens or saves it, the attachment card shows no file path, and its save and open actions show windows (a save sheet, Finder, Preview), so they stay in the dedicated window.
 - Not supported yet: binary attachments, Duet's connected-computer mode, recurring Duet tasks.
+- ChatGPT Dot was tested in the Korean UI of ChatGPT for Mac, with one unminimized window showing Dot. English labels are unverified. Keep the view open and use short plain-text questions. The reader does not scroll, reconstruct formatting or combine replies. Requests and replies remain in the chat. See the [account warning](../README.md).
 - Muse: see [Muse](#muse) below.
 - Requests sent by hio tell Duet not to use Mac folders or a connected computer, so Duet does not read or write files on this Mac or run commands here. For coding tasks, ask for the result as code blocks and have a local coding agent apply it.
 

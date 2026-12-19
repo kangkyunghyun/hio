@@ -19,6 +19,8 @@ jobs:
         run: bash tests/run.sh
       - name: adapters
         run: bash tests/adapters.sh
+      - name: Dot adapter and reply selection
+        run: bash tests/dots.sh
       - name: duet adapter
         run: bash tests/duet.sh
       - name: duet reader (macOS only; skipped here)

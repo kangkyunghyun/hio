@@ -49,7 +49,8 @@ The old names still work: `HAND_IT_OFF_*`, in the environment or the config file
 
 | Variable | Default |
 |---|---|
-| `HIO_APP` | `duet` |
+| `HIO_APP` | `duet` (Dots always requires an explicit `--app dots`) |
+| `HIO_DOTS_ENABLED` | off. Set exactly `yes` for individual human-directed Dot handoffs. See the [account warning](../README.md). |
 | `HIO_WORKDIR` | `~/.local/share/hio` |
 | `HIO_BUSY_WAIT` | `300` seconds to wait while the app is frontmost |
 | `HIO_MAX_IMAGE_BYTES` | `524288` bytes, the largest base64 image saved from a reply |

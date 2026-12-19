@@ -5,7 +5,7 @@ Rules for coding agents (and people) changing hio.
 ## Layout
 
 - `bin/hio`: the command. App-neutral core: ids and tags, state files, waiting, polling, settings, install-skill, update. `bin/hand-it-off`: the old command name, a thin alias that runs `bin/hio`; the core also reads the old `HAND_IT_OFF_*` settings and moves the old config file and work folder (`tests/rename.sh`).
-- `adapters/<app>/adapter.sh`: everything app-specific, behind the interface in `docs/adapters.md`. `adapters/duet/` uses a dedicated channel window. `adapters/muse/` and `adapters/pickle/` are the exceptions that work in the user's main chat (see below).
+- `adapters/<app>/adapter.sh`: everything app-specific, behind the interface in `docs/adapters.md`. `adapters/duet/` uses a dedicated channel window. `adapters/muse/`, `adapters/pickle/` and `adapters/dots/` are the exceptions that work in the user's main chat (see below).
 - `skills/hio/SKILL.md`: the skill, in the open Agent Skills format. No agent-specific fields.
 - `.claude-plugin/`, `gemini-extension.json`, `GEMINI.md`: install manifests. `install.sh`, `uninstall.sh`, `update.sh`: thin wrappers around `bin/hio`.
 
@@ -18,7 +18,8 @@ Rules for coding agents (and people) changing hio.
 - README.md and README.ko.md say the same things. Change both in the same commit.
 - Never write code that closes the user's windows, selects rows in the user's main window, clicks approval cards, or presses buttons outside the dedicated window's composer.
 - Exception, Muse only: Muse has no conversation hio can have to itself, so `adapters/muse/` types into and reads the user's main chat, and only when the user set `HIO_MUSE_MAIN_CHAT=yes` or the command named Muse with `--app muse` (`HIO_NAMED_APP=muse`, which `bin/hio` sets only from its own command line and never takes from the environment or the config file). Its reader must drop every message before this attempt's request line in code and never put another message's text into output, logs, or error messages (`tests/muse-read.js` checks this).
-- Exception, Pickle only: the same holds for `adapters/pickle/`, turned on by `HIO_PICKLE_MAIN_CHAT=yes` (exactly) or `--app pickle` on the command line, with `tests/pickle-read.js` checking its reader. No other adapter may use a main conversation unless a reviewed change adds the same opt-in and checks.
+- Exception, Pickle only: the same holds for `adapters/pickle/`, turned on by `HIO_PICKLE_MAIN_CHAT=yes` (exactly) or `--app pickle` on the command line, with `tests/pickle-read.js` checking its reader.
+- Exception, ChatGPT Dot only: require both `HIO_DOTS_ENABLED=yes` and `HIO_NAMED_APP=dots` for the open Dot view. Never select a chat or use Codex. Test with `tests/dots.sh`. No other adapter may use a main conversation unless a reviewed change adds the same opt-in and checks.
 - Tests never touch a real app: use a fake adapter (`tests/run.sh`) or a fake `osascript` (`tests/duet.sh`). A live test against a real app is manual and goes in the PR description.
 
 ## Before you push
