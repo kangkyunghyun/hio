@@ -25,6 +25,8 @@ Pass `--app muse` or `--app pickle` only when the user named Muse or Pickle for 
 
 When you report a Muse or Pickle result, tell the user that the request and the reply stay in their main chat of that app. For Muse, also say that a send can bring Muse to the front for about two seconds and use the clipboard (put back afterwards).
 
+For ChatGPT Dot, only pass `--app dots` when a person explicitly requests one Dot handoff and has set `HIO_DOTS_ENABLED=yes`. Never enable it yourself or use it as a default, fallback, bot, batch or recurring task. Explain the account restriction risk from automated output retrieval before sending. The request and reply remain in the open Dot chat. Exclude secrets and personal information from every handoff.
+
 ## Use it
 
 1. Make sure setup passed (above). Then write the request as plain text: what to do, the scope, and the shape of the result (list, table, length). Keep it self-contained; the app does not see this conversation.

@@ -4,6 +4,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 When you change README.md, change README.ko.md in the same commit (see AGENTS.md).
 
+## 0.4.0 (2026-12-19)
+
+### Added
+
+- ChatGPT Dot on macOS. Each handoff requires both `HIO_DOTS_ENABLED=yes` and an explicit `--app dots`. The adapter uses the open Dot conversation and reads a single tagged reply.
+
 ## 0.3.3 (2026-12-18)
 
 ### Fixed

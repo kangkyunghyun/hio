@@ -214,7 +214,7 @@ send_checked() { # send_checked <message file>: gate then send, again while busy
 core_error() { # messages for codes the core itself makes
   case $1 in
     error:status-incomplete|error:status-unexpected) die "the $APP adapter did not report whether the app is in use and its input box is empty, so nothing was sent." ;;
-    error:window-not-open) die "the dedicated $APP window is not open, so nothing was sent. Run: $NAME open --app $APP" ;;
+    error:window-not-open) die "the $APP conversation is not open, so nothing was sent. Run: $NAME open --app $APP" ;;
     *) explain "$1" ;;
   esac
 }
@@ -320,7 +320,7 @@ post() { # post <id>: send inbox/<id>.md through the selected app
       # Record it as sent so it is never sent again by accident; keep the id reserved.
       record_sent "$id" "$tag" uncertain "$r"; [ -z "$extra" ] || printf '%s\n' "$extra" >> "$OUT/$id.sent"
       echo "$NAME: the send for $id may or may not have gone out ($APP answered ${r:-nothing})." >&2
-      echo "$NAME: Do not send it again. Run $NAME wait $id 300 (it only reads): if the reply comes, it went out and is saved. Otherwise ask the user to check the dedicated $APP window. Only if the user confirms it was not sent: clear the input, then retry $id --force and post $id." >&2
+      echo "$NAME: Do not send it again. Run $NAME wait $id 300 (it only reads): if the reply comes, it went out and is saved. Otherwise ask the user to check the $APP conversation. Only if the user confirms it was not sent: clear the input, then retry $id --force and post $id." >&2
       exit 5 ;;
   esac
 }
@@ -331,7 +331,7 @@ read_fail() {
   forget_preflight
   echo "$NAME: $2" >&2
   echo "$NAME: $1 was already sent, so $APP has the request. Do not post it again: that makes $APP do the work twice." >&2
-  echo "$NAME: If the message above names a fix, do it, then run: $NAME wait $1. Otherwise the reply stays in the dedicated $APP window; show it to the user, and send a new request only if the user asks." >&2
+  echo "$NAME: If the message above names a fix, do it, then run: $NAME wait $1. Otherwise the reply stays in the $APP conversation; show it to the user, and send a new request only if the user asks." >&2
   exit 7
 }
 
@@ -550,7 +550,7 @@ save_files() {
       badbase64) why="not saved: $name is not valid base64" ;;
       toolarge) why="not saved: $name is too large (more than $MAX_IMAGE_BYTES bytes); it was dropped while reading" ;;
       unclosed-dropped) why="not saved: $name has no [end-file:$name;base64] line; its base64 was dropped" ;;
-      attachment) why="not received: $name was attached in the app; save it from the dedicated window" ;;
+      attachment) why="not received: $name was attached in the app; save it from the conversation" ;;
       ignored) why="not saved: $name is not <name>-$tag.md, .csv, or .svg, or <name>-$tag.svg, .png, .jpg, or .jpeg with ;base64, so it stays in the text above" ;;
       unclosed) why="not saved: $name has no [end-file:$name] line, so it stays in the text above" ;;
     esac
@@ -583,7 +583,7 @@ wait_id() { # wait <id> [limit] [interval]: 0 done, 1 failed, 3 timeout, 4 done 
       done)
         [ -f "$OUT/$id.md" ] || {
           echo "$NAME: $OUT/$id.done exists but $OUT/$id.md does not, so $APP finished the work but the result file is missing." >&2
-          echo "$NAME: Do not send it again. Look in $OUT for the result, and ask the user to check the reply in the dedicated $APP window." >&2
+          echo "$NAME: Do not send it again. Look in $OUT for the result, and ask the user to check the reply in the $APP conversation." >&2
           exit 4; }
         echo "done: $OUT/$id.md ($(( $(date +%s) - start ))s)"; cat "$OUT/$id.md"; exit 0 ;;
       failed) echo "failed: $(cat "$OUT/$id.failed")"; exit 1 ;;
@@ -603,7 +603,7 @@ wait_id() { # wait <id> [limit] [interval]: 0 done, 1 failed, 3 timeout, 4 done 
     esac
     left=$(( limit - ($(date +%s) - start) ))
     if [ "$left" -le 0 ]; then
-      echo "timeout after ${limit}s: state $(state "$id")${last_read:+, last read $last_read}. Files are kept; run wait $id again later. If it stays at waiting, look at the $APP window. On waiting:start-not-visible, scroll the dedicated window up to the start of the reply, then wait again."
+      echo "timeout after ${limit}s: state $(state "$id")${last_read:+, last read $last_read}. Files are kept; run wait $id again later. If it stays at waiting, check the $APP conversation. On waiting:start-not-visible, scroll the conversation up to the start of the reply, then wait again."
       exit 3
     fi
     sleep $(( left < every ? left : every ))
@@ -753,7 +753,7 @@ $NAME: hand a task to an agent app on this Mac and save its reply. Unofficial; n
 
   $NAME check                          check the setup and show what to do (also: setup)
   $NAME init                           create the work folder
-  $NAME open                           open the app's dedicated window if it is missing
+  $NAME open                           check the conversation or open it if supported
   $NAME ask [id|-] [limit] [interval]  new + post + wait; the request comes on standard input
   $NAME new [id]                       save a request (standard input) and print its id
   $NAME post <id>                      send a saved request
@@ -801,7 +801,7 @@ case $cmd in
     mkdir -p "$IN" "$OUT"
     echo "ready: nothing to set up for $APP" ;;
   init) mkdir -p "$IN" "$OUT"; echo "created $IN and $OUT. Next: $NAME open, then $NAME check" ;;
-  open) preflight; open_window; echo "$APP: dedicated window ready" ;;
+  open) preflight; open_window; echo "$APP: conversation ready" ;;
   new) new_id "${1:-}" ;;
   post) preflight; post "${1:?usage: post <id>}" ;;
   ask)
@@ -822,7 +822,7 @@ case $cmd in
   retry)
     id=${1:?usage: retry <id> [--force]}; valid_id "$id"; n=$(attempts "$id")
     if [ "$(sent_field "$id" uncertain)" = 1 ] && [ "${2:-}" != --force ]; then
-      echo "$NAME: $id was recorded as uncertain: the last send may have gone out. Ask the user to check the dedicated $APP window first." >&2
+      echo "$NAME: $id was recorded as uncertain: the last send may have gone out. Ask the user to check the $APP conversation first." >&2
       echo "$NAME: Only if the user confirms it was not sent, run: $NAME retry $id --force" >&2
       exit 5
     fi

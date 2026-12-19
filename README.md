@@ -6,7 +6,7 @@
 
 [![Release](https://img.shields.io/github/v/release/kangkyunghyun/hio)](https://github.com/kangkyunghyun/hio/releases)
 
-**Hand it off.** Send work from your coding agent to Claude Duet, Muse, or Pickle, and bring the reply back.
+**Hand it off.** Send work from your coding agent to Claude Duet, Muse, Pickle, or ChatGPT Dot, and bring the reply back.
 
 [Install](docs/install.md) | [Commands](docs/cli.md) | [Security](SECURITY.md) | [Limitations](docs/limitations.md)
 
@@ -35,7 +35,11 @@ Ask your agent: “Hand this off to Duet: compare the free tiers of three weathe
 
 Muse and Pickle are optional. They use your main chat only when you name the app or enable it in settings. See [docs/limitations.md](docs/limitations.md).
 
-hio is an independent project and is not affiliated with Anthropic or Meta.
+**ChatGPT Dot (Dots)** is off by default. Open Dot in ChatGPT for Mac, set `HIO_DOTS_ENABLED=yes` in `~/.config/hio/config`, switch away from ChatGPT and run `hio check --app dots`. Each handoff requires `--app dots`. Leave out secrets and personal data.
+
+**Warning:** [OpenAI’s Terms of Use](https://openai.com/policies/terms-of-use/) prohibit automated output extraction. Retrieving replies may lead to account restrictions. Use Dots only for one human-directed handoff at a time.
+
+hio is an independent project and is not affiliated with Anthropic, Meta or OpenAI.
 
 ## License
 

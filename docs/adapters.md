@@ -108,6 +108,14 @@ request. Fake-`osascript` tests alone are not enough, because they cannot show w
 - [ ] `read`: how the reply's messages are told apart from other messages and joined, how a reply that does not fit on screen is read, and that the end marker must be its last line.
 - [ ] A live run on a real Mac: app version, macOS version and UI language, one request sent and its reply saved, the time it took, and what the user's main window looked like before and after.
 
+## ChatGPT Dot
+
+`adapters/dots/` requires both `HIO_DOTS_ENABLED=yes` and `HIO_NAMED_APP=dots`. As with Muse, a pending named send can be read by ID. Never choose Dots as a default or automate repeated requests.
+
+- Open Dot manually in the single ChatGPT window. The adapter checks the Dot title, main landmark, Dot profile button and a unique writable ProseMirror editor outside message articles. It never selects a chat or opens a window.
+- The placeholder and disabled composer Send button indicate an empty editor. Accessibility sets the value. ChatGPT exposes no AXPress on Send, so hio targets Return to the ChatGPT process after checking focus, exact text, the enabled sibling Send button and background state. A press marker guards against retries.
+- Only the Dot article immediately after the tagged user article can supply the reply. The reader uses rendered Accessibility text, which can lose formatting. It never scrolls or joins articles. Keep the request and short plain-text reply visible. Missing markers can cause a timeout.
+
 ## Muse
 
 `adapters/muse/` is the one adapter that does not have a conversation of its own, so it differs from the rules above in these ways. Everything else holds.

@@ -19,7 +19,7 @@ if [ "$mode" = up ]; then
 #!/bin/sh
 [ "$1" != -l ] || shift 2   # osascript -l JavaScript <script> ...
 case $(basename "$1") in
-  pickle.js)
+  dots.js|pickle.js)
     case $2 in
       status) printf 'ready\nfrontmost=no\ninput=empty\n' ;;
       preflight) printf 'ok installed\nok running\nok accessibility\nok window\nok main-chat\nok input\nok messages\n' ;;
@@ -41,6 +41,8 @@ esac
 EOF2
 fi
 for dir in "$repo"/adapters/*/; do
+  unset HIO_NAMED_APP HIO_DOTS_ENABLED
+  if [ "$mode" = up ] && [ "$(basename "$dir")" = dots ]; then export HIO_NAMED_APP=dots HIO_DOTS_ENABLED=yes; fi
   app=$(basename "$dir"); ad="$dir/adapter.sh"
   [[ $app =~ ^[a-z0-9-]+$ ]] || fail "$app: adapter folder names are lowercase letters, digits, and -"
   [ -x "$ad" ] || fail "$app: adapter.sh missing or not executable"
