@@ -38,3 +38,8 @@ for code in sent uncertain:press uncertain:input; do
 done
 [ "$(RESULT=bad "$ad" send msg)" = uncertain:unexpected ]
 node tests/dots.js
+# A failed send must direct the user to the open chat.
+rc=0
+out=$(printf 'test\n' | RESULT=uncertain:press bin/hio ask --app dots 2>&1) || rc=$?
+[ "$rc" = 5 ]
+grep -q 'check the dots conversation' <<<"$out"

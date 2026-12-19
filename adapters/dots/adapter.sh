@@ -3,6 +3,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 OSA=${HIO_OSASCRIPT:-osascript}
+# ChatGPT.app on macOS uses this bundle ID for the app that includes Dot.
 APP_ID=com.openai.codex
 TIMEOUT=${HIO_OSA_TIMEOUT:-30}
 [[ $TIMEOUT =~ ^[1-9][0-9]*$ ]] || TIMEOUT=30
